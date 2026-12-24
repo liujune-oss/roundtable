@@ -40,6 +40,7 @@ export function speakerName(m: Message, catalog?: ModelCatalog, agents?: Agent[]
 
 export function invitation(message: Message, replies: Message[], catalog: ModelCatalog, agents: Agent[]) {
   if (message.target === 'note') return '仅发言'
+  if (message.review && replies[0]) return '请 ' + speakerName(replies[0], catalog, agents) + ' 评价'
   if (replies.length > 1) return '邀请 ' + replies.length + ' 位回答'
   return replies[0] ? '邀请 ' + speakerName(replies[0], catalog, agents) : '已点名'
 }

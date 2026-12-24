@@ -11,6 +11,7 @@ import {
   FolderOpen,
   LoaderCircle,
   MessageSquare,
+  Moon,
   Network,
   PanelLeft,
   Paperclip,
@@ -20,6 +21,7 @@ import {
   RefreshCw,
   Search,
   Square,
+  Sun,
   Trash2,
   UsersRound,
   X,
@@ -66,7 +68,7 @@ import { PathForm, PendingFiles, quotePreview, shortName, type PendingFile } fro
 type Modal =
   'path' | 'addAgent' | 'new' | 'edit' | 'help' | 'network' | 'delete' | 'members' | 'search' | null
 type State = { rooms: RoomInfo[]; projects: string[]; mappedHost: string; viaMapping: boolean }
-type Draft = { text: string; target: Target; quote?: Message; files?: PendingFile[]; fileError?: string }
+type Draft = { text: string; target: Target; quote?: Message; review?: boolean; files?: PendingFile[]; fileError?: string }
 const initial: Draft = { text: '', target: 'everyone' }
 const linkedId = () => location.hash.match(/^#\/meeting\/([0-9a-f-]{36})$/)?.[1]
 const folder = (path: string) => path.split('/').at(-1)
@@ -243,6 +245,37 @@ function exportRoom(room: Room, catalog: ModelCatalog) {
   setTimeout(() => URL.revokeObjectURL(a.href), 2000)
 }
 
+function ThemeSwitch() {
+  const [dark, setDark] = useState(() => document.documentElement.dataset.theme === 'dark')
+  useEffect(() => {
+    const sync = (event: StorageEvent) => {
+      if (event.key === 'roundtable.theme') setDark(event.newValue === 'dark')
+    }
+    window.addEventListener('storage', sync)
+    return () => window.removeEventListener('storage', sync)
+  }, [])
+  useEffect(() => {
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#15171f' : '#ffffff')
+  }, [dark])
+  return (
+    <button
+      className="theme-switch"
+      role="switch"
+      aria-label="深色模式"
+      aria-checked={dark}
+      title={dark ? '切换到浅色模式' : '切换到深色模式'}
+      onClick={() => {
+        setDark(!dark)
+        localStorage.setItem('roundtable.theme', dark ? 'light' : 'dark')
+      }}
+    >
+      <Sun aria-hidden="true" />
+      <Moon aria-hidden="true" />
+    </button>
+  )
+}
+
 function App() {
   const [state, setState] = useState<State>({ rooms: [], projects: [], mappedHost: '', viaMapping: false })
   const [room, setRoom] = useState<Room>()
@@ -263,7 +296,6 @@ function App() {
   const [checking, setChecking] = useState(false)
   const [offline, setOffline] = useState(false)
   const [loading, setLoading] = useState(true)
-  const [menu, setMenu] = useState(false)
   const [collapsed, setCollapsed] = useState(false)
   const [mobile, setMobile] = useState(false)
   const [editMember, setEditMember] = useState<AgentId>()
@@ -315,6 +347,8 @@ function App() {
   const displayName = room?.title ?? '新会议'
   const draftPatch = (next: Partial<Draft>) => {
     if (withFiles && next.target && next.target !== 'note') next.target = 'note'
+    if (next.review === undefined && ('quote' in next || (next.target && next.target !== draft.target)))
+      next.review = false
     if (next.target) sessionStorage.setItem('target:' + id, next.target)
     setDrafts((current) => ({ ...current, [id]: { ...(current[id] ?? draft), ...next } }))
   }
@@ -376,6 +410,7 @@ function App() {
       setState(data)
       setLoading(false)
       setOffline(false)
+      return detail
     } catch {
       if (version === revision.current) setOffline(true)
     }
@@ -517,8 +552,7 @@ function App() {
     void refresh()
     const handle = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        setMenu(false)
-        setMobile(false)
+        if (!document.querySelector('.menu:popover-open')) setMobile(false)
       }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault()
@@ -564,7 +598,6 @@ function App() {
     setEditMember(memberId)
     if (value !== 'delete') setDeleteTarget(undefined)
     setError('')
-    setMenu(false)
     setMobile(false)
     setQuery('')
     setTitle(value === 'edit' ? displayName : '')
@@ -579,7 +612,22 @@ function App() {
     active.current = next
     if (next === pendingBrief) setPendingBrief(undefined)
     show(null)
-    await refresh()
+    return refresh()
+  }
+  async function roomAction(target: RoomInfo, action: 'edit' | 'members' | 'export') {
+    if (action === 'export') {
+      try {
+        exportRoom(room?.id === target.id ? room : await api<Room>('rooms/' + target.id), catalog)
+      } catch {
+        setToast('无法导出该会议，请刷新后重试。')
+      }
+      return
+    }
+    const detail = room?.id === target.id ? room : await select(target.id)
+    if (!detail || detail.id !== target.id || active.current !== target.id) return
+    show(action)
+    setTitle(detail.title)
+    setPath(detail.project)
   }
   async function save(e: FormEvent) {
     e.preventDefault()
@@ -659,6 +707,7 @@ function App() {
           text: draft.text,
           target: draft.target,
           quote: draft.quote?.id,
+          review: draft.review || undefined,
           updated: room?.updated,
         })
       setDrafts((d) => ({ ...d, [next]: { text: '', target: draft.target } }))
@@ -690,12 +739,64 @@ function App() {
     if (next && msg.from === 'host') {
       draftPatch({ target: next, text: msg.text, quote: room?.messages.find((m) => m.id === msg.quote) })
     } else {
-      draftPatch({ quote: msg, ...(next && { target: next, text: draft.text || '你怎么看这个观点？' }) })
+      draftPatch({
+        quote: msg,
+        review: !!next && !withFiles,
+        ...(next && { target: next, text: draft.text || '请结合原问题，评价这条回答。' }),
+      })
     }
     input.current?.focus()
   }
   const arrival = state.rooms.find((r) => r.id === pendingBrief && r.draft && r.id !== id)
   const group = Map.groupBy(state.rooms, (r) => r.project)
+  const roomOptions = (target?: RoomInfo) => {
+    const menuId = 'options-' + (target?.id ?? 'new')
+    const act = (action: 'edit' | 'members' | 'export') => {
+      if (target) void roomAction(target, action)
+      else if (action !== 'export') show(action)
+    }
+    return (
+      <>
+        <button
+          className="icon room-options"
+          title="会议选项"
+          aria-label={'会议选项「' + (target?.title ?? '新会议') + '」'}
+          popoverTarget={menuId}
+          onClick={(e) => {
+            const rect = e.currentTarget.getBoundingClientRect()
+            const panel = document.getElementById(menuId)!
+            panel.style.left = Math.max(8, Math.min(rect.right - 182, window.innerWidth - 190)) + 'px'
+            const below = rect.bottom + 4
+            const above = window.innerHeight - rect.top + 4
+            const flip = below + 182 > window.innerHeight && rect.top > window.innerHeight - rect.bottom
+            panel.style.top = flip ? 'auto' : below + 'px'
+            panel.style.bottom = flip ? above + 'px' : 'auto'
+            panel.style.maxHeight = window.innerHeight - (flip ? above : below) - 8 + 'px'
+          }}
+        >
+          <Ellipsis />
+        </button>
+        <div className="menu" id={menuId} popover="auto" onClick={(e) => e.currentTarget.hidePopover()}>
+          <button onClick={() => act('edit')}>
+            <Pencil />会议设置
+          </button>
+          <button onClick={() => act('members')}>
+            <UsersRound />参会成员
+          </button>
+          <button disabled={!target?.count} onClick={() => act('export')}>
+            <Download />导出 Markdown
+          </button>
+          <button
+            disabled={!target || target.busy || sending || offline}
+            className="danger"
+            onClick={() => target && askDelete(target)}
+          >
+            <Trash2 />删除会议
+          </button>
+        </div>
+      </>
+    )
+  }
   const roomLink = (r: RoomInfo, showProject = false) => (
     <div key={r.id} className={'room-row ' + (id === r.id ? 'selected' : '')}>
       <button
@@ -709,15 +810,17 @@ function App() {
         {r.draft && <small className="draft-badge">草稿</small>}
         {showProject && <small className="room-project">{folder(r.project)}</small>}
       </button>
-      <button
-        className="room-delete"
-        title={r.busy ? '请先停止正在进行的回答' : '删除会议'}
-        aria-label={'删除会议「' + r.title + '」'}
-        disabled={r.busy || sending || offline}
-        onClick={() => askDelete(r)}
-      >
-        <Trash2 />
-      </button>
+      {showProject ? (
+        <button
+          className="room-delete"
+          title={r.busy ? '请先停止正在进行的回答' : '删除会议'}
+          aria-label={'删除会议「' + r.title + '」'}
+          disabled={r.busy || sending || offline}
+          onClick={() => askDelete(r)}
+        >
+          <Trash2 />
+        </button>
+      ) : roomOptions(r)}
     </div>
   )
   return (
@@ -748,7 +851,10 @@ function App() {
             搜索会议 <kbd>⌘ K</kbd>
           </button>
         </div>
-        <div className="history">
+        <div
+          className="history"
+          onScroll={(e) => e.currentTarget.querySelector<HTMLElement>('.menu:popover-open')?.hidePopover()}
+        >
           <h3>项目与会议</h3>
           {room && (drafts['']?.text || drafts['']?.files?.length) && (
             <button className="room-link" onClick={() => select('')}>
@@ -762,9 +868,12 @@ function App() {
                 <FolderOpen />
                 {folder(project)}
               </div>
-              <div className="room-link selected">
-                <MessageSquare />
-                新会议
+              <div className="room-row selected">
+                <div className="room-link">
+                  <MessageSquare />
+                  新会议
+                </div>
+                {roomOptions()}
               </div>
             </>
           )}
@@ -809,27 +918,25 @@ function App() {
             </section>
           </h3>
           {agents.map((agent) => (
-            <div key={agent.id} className="client">
-              <ModelAvatar name={agentTitle(agent, agents, catalog)} />
-              <div className="client-info">
-                <div>
-                  {names[agent.harness]}
-                  {agentSuffix(agent, agents, catalog)}
-                  <button
-                    className="edit-rights"
-                    title={samePermissions(agent.permissions) ? '设置成员权限' : '部分权限已关闭'}
-                    aria-label={'设置 ' + agentTitle(agent, agents, catalog) + ' 的权限'}
-                    onClick={() => show('members', agent.id)}
-                  >
-                    权限
-                  </button>
-                  <span className={'login ' + health[agent.harness]}>
-                    {checking ? '检查中' : status[agent.harness]}
-                  </span>
-                </div>
-                {picker(agent)}
-                <MemberQuota agent={agent} catalog={catalog} quotas={quotas} />
+            <div key={agent.id} className="client-info">
+              <div className="client-heading">
+                <ModelAvatar name={agentTitle(agent, agents, catalog)} />
+                {names[agent.harness]}
+                {agentSuffix(agent, agents, catalog)}
+                <button
+                  className="edit-rights"
+                  title={samePermissions(agent.permissions) ? '设置成员权限' : '部分权限已关闭'}
+                  aria-label={'设置 ' + agentTitle(agent, agents, catalog) + ' 的权限'}
+                  onClick={() => show('members', agent.id)}
+                >
+                  权限
+                </button>
+                <span className={'login ' + health[agent.harness]}>
+                  {checking ? '检查中' : status[agent.harness]}
+                </span>
               </div>
+              {picker(agent)}
+              <MemberQuota agent={agent} catalog={catalog} quotas={quotas} />
             </div>
           ))}
           {agents.length < maxAgents && (
@@ -877,42 +984,7 @@ function App() {
             ))}
             <span>{1 + agents.length} 位成员</span>
           </button>
-          <button className="icon more" title="会议选项" onClick={() => setMenu(!menu)}>
-            <Ellipsis />
-          </button>
-          {menu && (
-            <>
-              <button className="dismiss" aria-label="收起菜单" onClick={() => setMenu(false)} />
-              <div className="menu">
-                <button onClick={() => show('edit')}>
-                  <Pencil />
-                  会议设置
-                </button>
-                <button onClick={() => show('members')}>
-                  <UsersRound />
-                  参会成员
-                </button>
-                <button
-                  disabled={!room?.messages.length}
-                  onClick={() => {
-                    if (room) exportRoom(room, catalog)
-                    setMenu(false)
-                  }}
-                >
-                  <Download />
-                  导出 Markdown
-                </button>
-                <button
-                  disabled={!room || room.busy || sending || offline}
-                  className="danger"
-                  onClick={() => room && askDelete(room)}
-                >
-                  <Trash2 />
-                  删除会议
-                </button>
-              </div>
-            </>
-          )}
+          <ThemeSwitch />
         </header>
         {offline && (
           <div className="warning" role="alert">
@@ -1020,7 +1092,7 @@ function App() {
                 {draft.quote && (
                   <div className="citation">
                     <span>
-                      {speakerName(draft.quote, catalog, agents)}　{quotePreview(draft.quote)}
+                      {draft.review && '待评价 · '}{speakerName(draft.quote, catalog, agents)}　{quotePreview(draft.quote)}
                     </span>
                     <button aria-label="取消引用" onClick={() => draftPatch({ quote: undefined })}>
                       <X size={15} />

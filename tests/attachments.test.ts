@@ -14,7 +14,7 @@ import {
   unlinkSync,
 } from 'node:fs'
 import { pathToFileURL } from 'node:url'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
 import { tmpdir } from 'node:os'
 import { Readable } from 'node:stream'
 import { setImmediate as tick } from 'node:timers/promises'
@@ -72,14 +72,15 @@ test('上传副本与本地路径同一条仅发言，重启后按成员增量�
   assert.notEqual(a.path, c.path)
   assert.equal(readFileSync(a.path, 'utf8'), 'PRIVATE_UPLOADED_BYTES')
   assert.deepEqual([...readFileSync(c.path)], [0, 255, 8])
-  assert.equal(statSync(a.path).mode & 0o077, 0)
-  assert.ok(!a.path.startsWith(project + '/'))
+  // Windows reports synthesized mode bits rather than the file's ACL.
+  if (process.platform !== 'win32') assert.equal(statSync(a.path).mode & 0o077, 0)
+  assert.ok(!a.path.startsWith(project + sep))
   assert.ok(!JSON.stringify(note).includes('PRIVATE_'))
   current.send(id, '检查文件', 'everyone')
   assert.equal(jobs.length, 2)
   for (const job of jobs) {
     assert.deepEqual(job.files, [a.path, b.path, c.path])
-    for (const f of note.attachments!) assert.ok(job.prompt.includes(f.path))
+    for (const f of note.attachments!) assert.ok(job.prompt.includes(JSON.stringify(f.path)))
     const { args, input } = invocation(job)
     assert.doesNotMatch(input, /PRIVATE_/)
     if (job.member === 'antigravity') {
@@ -98,12 +99,13 @@ test('上传副本与本地路径同一条仅发言，重启后按成员增量�
   }
   await tick()
   current.send(id, '跟进', 'antigravity')
-  assert.ok(!jobs[2].prompt.includes(a.path))
+  assert.ok(!jobs[2].prompt.includes(JSON.stringify(a.path)))
   assert.deepEqual(jobs[2].files, [a.path, b.path, c.path])
   jobs[2].resolve({ session: 'antigravity-session', text: '继续' })
   await tick()
   current.send(id, '再次引用', 'codex', message)
-  assert.ok(jobs[3].prompt.includes(a.path))
+  assert.ok(!jobs[3].prompt.includes(JSON.stringify(a.path)))
+  assert.ok(jobs[3].files?.includes(a.path))
   current.stop(id)
   current.remove(id)
   assert.equal(existsSync(a.path), false)
@@ -135,6 +137,30 @@ test('文件不可读、越界文件名、附带点名指令时整批回滚', as
   assert.equal(db.view(id).messages.length, 0)
   assert.equal(jobs.length, 0)
 })
+test('历史引用补齐被截掉的附件一次，文件移走后只更新不可用状态', async (t) => {
+  const { db, id, jobs, path } = setup(t)
+  const form = new FormData()
+  form.append('path', path)
+  const source = await db.attach(id, await input(form))
+  for (let i = 0; i < 3; i++) db.send(id, '背景'.repeat(5500), 'note')
+  db.send(id, '第一次', 'codex')
+  assert.deepEqual(jobs[0].files, [])
+  jobs[0].resolve({ text: '收到', session: 'abc' })
+  await tick()
+  db.send(id, '补充引用', 'note', source)
+  db.send(id, '再看', 'codex')
+  assert.deepEqual(jobs[1].files, [path])
+  assert.equal(jobs[1].prompt.split(JSON.stringify(path)).length, 2)
+  jobs[1].resolve({ text: '已看', session: 'abc' })
+  await tick()
+  unlinkSync(path)
+  db.send(id, '还在吗', 'codex', source)
+  assert.deepEqual(jobs[2].files, [])
+  assert.match(jobs[2].prompt, /不可用附件.*外部 文件.md/)
+  assert.ok(!jobs[2].prompt.includes(JSON.stringify(path)))
+  db.stop(id)
+})
+
 test('按项目解析路径，引用内容已移动或换成链接时不向 CLI 追加授权', async (t) => {
   const { db, id, project, path, jobs } = setup(t)
   const local = join(project, '资料.txt')
@@ -160,15 +186,15 @@ test('回答期间上传的资料下一轮生效，其他会议和未确认草�
   await db.attach(id, await input(form))
   assert.equal(jobs.length, 2)
   for (const j of jobs) {
-    assert.ok(!j.prompt.includes(path))
+    assert.ok(!j.prompt.includes(JSON.stringify(path)))
     j.resolve({ text: '回复', session: j.member })
   }
   await tick()
   db.send(id, '第二轮', 'codex')
-  assert.ok(jobs[2].prompt.includes(path))
+  assert.ok(jobs[2].prompt.includes(JSON.stringify(path)))
   const second = db.create('另一场', project)
   db.send(second, '检查', 'codex')
-  assert.ok(!jobs[3].prompt.includes(path))
+  assert.ok(!jobs[3].prompt.includes(JSON.stringify(path)))
   const draft = db.importDraft({
     project,
     title: '待确认',

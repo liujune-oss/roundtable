@@ -22,8 +22,8 @@
   gap: 10px;
 }
 .brief-page > header > span {
-  background: #eeeafe;
-  color: #6954e8;
+  background: var(--tint);
+  color: var(--indigo);
   width: 37px;
   height: 37px;
   border-radius: 11px;
@@ -38,8 +38,8 @@
 }
 .brief-page > header small,
 .draft-badge {
-  color: #945c0c;
-  background: #fff2d8;
+  color: var(--caution, #945c0c);
+  background: var(--warning-bg, #fff2d8);
   padding: 3px 8px;
   border-radius: 6px;
   font-size: 12px;
@@ -60,7 +60,7 @@
 }
 .brief-source button {
   font-size: 12px;
-  color: #7064bd;
+  color: var(--indigo);
   padding: 2px 6px;
   gap: 2px;
 }
@@ -81,11 +81,11 @@
   font-size: 14.5px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  color: #42465a;
+  color: var(--body, #42465a);
 }
 .brief-body h3 {
   padding: 0;
-  color: #2c2b41;
+  color: var(--text, #2c2b41);
   font-size: 14px;
   font-weight: 600;
   margin-bottom: 4px;
@@ -96,14 +96,14 @@
   border-radius: 12px;
 }
 .brief-body .brief-goal {
-  background: #f3f1ff;
-  color: #3f376c;
+  background: var(--tint-subtle, #f3f1ff);
+  color: var(--indigo);
 }
 .brief-goal h3 {
-  color: #6251ce;
+  color: var(--indigo);
 }
 .brief-opening {
-  background: #f6f7fb;
+  background: var(--inset, #f6f7fb);
 }
 .review-actions {
   padding: 20px 0 24px;
@@ -112,7 +112,7 @@
 }
 .review-actions section {
   flex: 1;
-  color: #626678;
+  color: var(--body, #626678);
   font-size: 13px;
   min-width: 0;
   overflow-wrap: anywhere;
@@ -122,7 +122,7 @@
 }
 .review-actions section > small {
   font-size: 12px;
-  color: #83889b;
+  color: var(--sub);
 }
 .pinned {
   margin: 16px auto 0;
@@ -133,19 +133,19 @@
   padding: 9px 13px;
   gap: 9px;
   text-align: left;
-  background: #f6f5ff;
-  color: #6556d5;
+  background: var(--tint-subtle, #f6f5ff);
+  color: var(--indigo);
   font-size: 13px;
 }
 .pinned button:hover:not(:disabled) {
-  background: #efecff;
+  background: var(--tint);
 }
 .pinned button span {
   flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  color: #69688a;
+  color: var(--body, #69688a);
 }
 dialog:has(.brief-body),
 dialog:has(.brief-edit) {
@@ -156,7 +156,7 @@ dialog:has(.brief-edit) {
   position: sticky;
   bottom: -1px;
   padding: 14px 0;
-  background: #fff;
+  background: var(--panel);
   border-top: 1px solid var(--line);
   align-items: center;
   flex-wrap: wrap;
@@ -166,7 +166,7 @@ dialog:has(.brief-edit) {
   padding-bottom: 0;
 }
 .brief-edit textarea {
-  border: 1px solid #e1e1ed;
+  border: 1px solid var(--outline, #e1e1ed);
   padding: 10px 12px;
   font-size: 14px;
   font-weight: 400;
@@ -219,9 +219,9 @@ dialog:has(.brief-edit) {
   overflow: auto;
 }
 .ready svg {
-  color: #5d4ee0;
+  color: var(--indigo);
   border-radius: 50%;
-  background: #f0eeff;
+  background: var(--tint);
   padding: 12px;
   width: 48px;
   height: 48px;
@@ -235,8 +235,8 @@ dialog:has(.brief-edit) {
   justify-content: center;
   gap: 12px;
   padding: 9px 16px;
-  color: #48436d;
-  background: #f3f1ff;
+  color: var(--indigo);
+  background: var(--tint-subtle, #f3f1ff);
   font-size: 13px;
 }
 .brief-arrival span {

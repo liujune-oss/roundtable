@@ -333,7 +333,7 @@ export const runClient: Runner = async (req) => {
     delete env[key]
   if (obsidian && usesObsidian) env.ROUNDTABLE_OBSIDIAN_TOKEN = obsidian.auth
   const started = Date.now()
-  const child = spawn(bin, args, { cwd: req.project, env, detached: true, stdio: 'pipe' })
+  const child = spawn(bin, args, { cwd: req.project, env, detached: process.platform !== 'win32', windowsHide: true, stdio: 'pipe' })
   const parser = events(req.member)
   let diagnostic = ''
   child.stderr.setEncoding('utf8').on('data', (data) => {
@@ -347,7 +347,8 @@ export const runClient: Runner = async (req) => {
   const kill = (signal: NodeJS.Signals) => {
     if (child.pid)
       try {
-        process.kill(-child.pid, signal)
+        if (process.platform === 'win32') child.kill(signal)
+        else process.kill(-child.pid, signal)
       } catch {
         /* exited */
       }

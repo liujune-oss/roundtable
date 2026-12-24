@@ -91,7 +91,10 @@ test('本机 API 拒绝跨站、无来源写入和错误输入，允许同源记
   const nic = Object.values(networkInterfaces())
     .flat()
     .find((n) => n?.family === 'IPv4' && !n.internal)
-  if (nic) {
+  if (nic && process.platform === 'win32') {
+    const lan = origin.replace('127.0.0.1', nic.address)
+    await assert.rejects(fetch(lan + '/api/state'), (err: any) => err.cause?.code === 'ECONNREFUSED')
+  } else if (nic) {
     const lan = origin.replace('127.0.0.1', nic.address)
     const response = await fetch(lan + '/api/create', {
       method: 'POST',

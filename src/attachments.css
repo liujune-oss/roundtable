@@ -11,7 +11,7 @@
   flex: none;
   display: flex;
   padding: 6px 8px;
-  color: #686b83;
+  color: var(--body, #686b83);
   margin-top: -3px;
   gap: 5px;
   font-size: 12.5px;
@@ -41,15 +41,15 @@
   align-items: center;
   min-width: 0;
   max-width: 100%;
-  border: 1px solid #e5e4ef;
-  background: #f8f8fd;
+  border: 1px solid var(--outline, #e5e4ef);
+  background: var(--surface, #f8f8fd);
   border-radius: 10px;
   gap: 8px;
   padding: 7px 10px;
 }
 .file-chip {
   font-size: 13px;
-  color: #474863;
+  color: var(--body, #474863);
 }
 .file-chip > svg {
   flex: none;
@@ -94,7 +94,7 @@
   width: 36px;
   height: 40px;
   border-radius: 9px;
-  background: #ece9ff;
+  background: var(--tint);
   color: var(--indigo);
 }
 .file-icon svg {
@@ -111,7 +111,7 @@
 }
 .file-card details {
   font-size: 12px;
-  color: #6156b0;
+  color: var(--indigo);
 }
 .file-card summary {
   cursor: pointer;
@@ -121,7 +121,7 @@
   display: block;
   margin: 6px 0;
   user-select: all;
-  color: #454962;
+  color: var(--body, #454962);
 }
 .file-card button {
   padding: 6px;
@@ -146,13 +146,13 @@
 }
 .upload-error {
   font-size: 13px;
-  color: #ae3449;
+  color: var(--danger, #ae3449);
   margin: 0 0 8px;
   overflow-wrap: anywhere;
 }
 .composer.file-drop {
   outline: 2px dashed var(--indigo);
-  background: #f8f7ff;
+  background: var(--tint-subtle, #f8f7ff);
 }
 @media (max-width: 660px) {
   .attach-button {

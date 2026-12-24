@@ -33,12 +33,121 @@ test('仅发言累积背景，点名一位且引用，不自动触发其他成�
   store.send(id, '请检查', 'codex', quote)
   assert.equal(jobs.length, 1)
   assert.equal(jobs[0].member, 'codex')
-  assert.match(jobs[0].prompt, /引用.*项目代号南山/)
+  assert.equal(jobs[0].prompt.match(/项目代号南山/g)?.length, 1)
+  assert.match(jobs[0].prompt, /本次点名.*"引用":\{"编号":1/)
   jobs[0].resolve({ text: '@Antigravity 请继续回答', session: 'one' })
   await tick()
   assert.equal(jobs.length, 1)
   assert.equal(store.view(id).busy, false)
   assert.ok(!('sessions' in store.view(id)))
+})
+
+test('按会话发送名单，区分同模型席位、默认配置和本轮发言方式', async (t) => {
+  const { store, id, jobs } = fixture(t)
+  const catalog = knownModels()
+  const previous = catalog.codex
+  catalog.codex = [{ id: 'gpt-default', name: 'GPT Default', default: true }]
+  t.after(() => { catalog.codex = previous })
+  const agents = [
+    ...store.view(id).agents,
+    { id: 'agent-22222222-1111-4000-8000-333333333333', harness: 'codex', model: 'gpt-default' } as const,
+  ]
+  store.setAgents(id, agents, store.view(id).updated)
+  store.send(id, '独立判断', agents[2].id)
+  const prompt = jobs[0].prompt
+  assert.match(prompt, /你的席位是 3。\n本轮方式：单独点名/)
+  assert.match(prompt, /Codex.*gpt-default.*客户端默认.*Antigravity.*CLI 默认（未核实）.*Codex.*gpt-default.*指定/)
+  assert.doesNotMatch(prompt, /只由第/)
+  jobs[0].resolve({ text: '好的', session: 'third' })
+  await tick()
+  store.send(id, '大家一起', 'everyone')
+  jobs.slice(1).forEach((j, i) => {
+    assert.match(j.prompt, /本轮方式：全员回答/)
+    if (i === 2) assert.doesNotMatch(j.prompt, /你的席位|当前参会成员|gpt-default|多 Agent 项目会议/)
+    else assert.ok(j.prompt.includes('你的席位是 ' + (i + 1)))
+  })
+  store.stop(id)
+})
+
+test('评价保留原问题和历史模型，普通引用不强制评价，错误对象不触发调用', async (t) => {
+  const { store, id, jobs, open } = fixture(t)
+  store.send(id, '原问题：如何验收？', 'everyone')
+  jobs[0].resolve({ text: '我的答案', session: 'first' })
+  jobs[1].resolve({
+    text: '方案内容'.repeat(1100) + '末尾的结论',
+    session: 'second',
+    reportedModel: { id: 'gemini-original', source: 'turn' },
+  })
+  await tick()
+  const quote = store.view(id).messages.at(-1)!
+  store.selectModel(id, 'antigravity', 'claude-new')
+  const review = (target: 'codex' | 'antigravity' | 'everyone', ref = quote.id) =>
+    store.send(id, '只谈风险', target, ref, undefined, undefined, true)
+  assert.throws(() => review('antigravity'), /评价者/)
+  assert.throws(() => review('everyone'), /评价者/)
+  assert.throws(() => review('codex', quote.round), /评价者/)
+  assert.equal(jobs.length, 2)
+  review('codex')
+  assert.equal(jobs[2].session, 'first')
+  assert.match(jobs[2].prompt, /Antigravity.*claude-new/)
+  assert.match(jobs[2].prompt, /本轮你是评价者/)
+  assert.doesNotMatch(jobs[2].prompt, /原问题：如何验收？|我的答案|当前参会成员/)
+  assert.equal(jobs[2].prompt.match(/末尾的结论/g)?.length, 1)
+  assert.match(jobs[2].prompt, /"编号":3.*gemini-original.*末尾的结论/)
+  assert.match(jobs[2].prompt, /本次点名.*只谈风险.*"编号":3.*"原问题编号":1/)
+  jobs[2].resolve({ text: '评完了', session: 'first' })
+  await tick()
+  const db = open()
+  assert.equal(db.view(id).messages.at(-2)?.review, true)
+  db.send(id, '把答案翻译成英文', 'codex', quote.id)
+  assert.doesNotMatch(jobs[3].prompt, /本轮你是评价者|方案内容|如何验收|新增的公开记录|参会名单更新/)
+  assert.match(jobs[3].prompt, /"引用":\{"编号":3/)
+  db.stop(id)
+})
+
+test('首次评价只补一份原问题和回答，重启后重复评价和嵌套引用只发编号', async (t) => {
+  const { store, id, jobs, open } = fixture(t)
+  store.send(id, '选哪个方案', 'codex')
+  jobs[0].resolve({ text: '首选蓝色', session: 'first' })
+  await tick()
+  const answer = store.view(id).messages[1].id
+  const first = store.send(id, '请点评', 'antigravity', answer, undefined, undefined, true)
+  for (const body of ['选哪个方案', '首选蓝色']) assert.equal(jobs[1].prompt.split(body).length, 2)
+  assert.match(jobs[1].prompt, /"编号":2,"原问题编号":1/)
+  jobs[1].resolve({ text: '对比度不够', session: 'second' })
+  await tick()
+  const db = open()
+  db.send(id, '再谈可行性', 'antigravity', answer, undefined, undefined, true)
+  assert.equal(jobs[2].session, 'second')
+  assert.doesNotMatch(jobs[2].prompt, /选哪个方案|首选蓝色|对比度不够|当前参会成员|新增的公开记录/)
+  assert.match(jobs[2].prompt, /本轮你是评价者[\s\S]*"编号":2,"原问题编号":1/)
+  jobs[2].resolve({ text: '可行', session: 'second' })
+  await tick()
+  db.send(id, '接着讨论', 'codex', first)
+  assert.equal(jobs[3].prompt.match(/请点评/g)?.length, 1)
+  assert.doesNotMatch(jobs[3].prompt, /选哪个方案|首选蓝色/)
+  assert.match(jobs[3].prompt, /对比度不够.*再谈可行性/)
+  db.stop(id)
+})
+
+test('未落入历史窗口的回答不会误记为已发送，再次引用截断内容只提醒一次范围', async (t) => {
+  const { store, id, jobs } = fixture(t)
+  store.send(id, '很早的问题', 'codex')
+  jobs[0].resolve({ text: '长回答开头' + '甲'.repeat(33000), session: 'first' })
+  await tick()
+  const answer = store.view(id).messages[1].id
+  store.send(id, '其他问题', 'antigravity')
+  assert.doesNotMatch(jobs[1].prompt, /长回答开头|很早的问题/)
+  jobs[1].resolve({ text: '明白', session: 'second' })
+  await tick()
+  store.send(id, '评价旧回答', 'antigravity', answer, undefined, undefined, true)
+  assert.match(jobs[2].prompt, /很早的问题.*长回答开头.*已截断/)
+  jobs[2].resolve({ text: '仅看开头', session: 'second' })
+  await tick()
+  store.send(id, '继续评价', 'antigravity', answer, undefined, undefined, true)
+  assert.doesNotMatch(jobs[3].prompt, /很早的问题|长回答开头/)
+  assert.match(jobs[3].prompt, /"已截断":true/)
+  store.stop(id)
 })
 
 test('全员写入任务附上分工提示，续聊保持权限，只有当前点名授予具体任务', async (t) => {
@@ -48,7 +157,7 @@ test('全员写入任务附上分工提示，续聊保持权限，只有当前�
   store.send(id, '请整理计划', 'everyone')
   assert.equal(jobs.length, 2)
   for (const [i, job] of jobs.entries()) {
-    assert.ok(job.prompt.includes('你是第 ' + (i + 1) + ' 位成员'))
+    assert.ok(job.prompt.includes('你的席位是 ' + (i + 1)))
     assert.match(job.prompt, /只由第 1 位写入/)
     job.resolve({ session: 'some-session-' + i, text: '收到' })
   }
@@ -56,8 +165,9 @@ test('全员写入任务附上分工提示，续聊保持权限，只有当前�
   const db = open()
   db.send(id, '请修改说明', 'antigravity')
   assert.equal(jobs[2].session, 'some-session-1')
-  assert.doesNotMatch(jobs[2].prompt, /全员并行回答/)
-  for (const job of jobs) {
+  assert.doesNotMatch(jobs[2].prompt, /当前参会成员|全员回答|vault_get_document_map|写入记录|只由第/)
+  assert.match(jobs[2].prompt, /单独点名.*\n.*禁止删除文件/)
+  for (const job of jobs.slice(0, 2)) {
     assert.match(job.prompt, /联网搜索公开资料/)
     assert.match(job.prompt, /Shell 只读搜索/)
     if (job.member === 'antigravity') {
@@ -368,6 +478,7 @@ test('独立会话只共享已确认简报，修订在各自下次点名时送�
   store.send(id, '检查', 'both')
   assert.match(jobs[3].prompt, /补充目标/)
   assert.match(jobs[4].prompt, /补充目标/)
+  for (const job of jobs.slice(3, 5)) assert.doesNotMatch(job.prompt, /Codex 建议|待验证假设/)
   store.stop(id)
   store.send(id, '恢复', 'codex')
   assert.equal(jobs[5].session, undefined)

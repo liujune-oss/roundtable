@@ -189,7 +189,7 @@ const server = createServer(async (req, res) => {
         case '/api/send':
           if ('attachments' in payload || 'files' in payload)
             throw new InputError('请使用附件入口以仅发言模式发送。')
-          return json({ round: meetings.send(id, text, target, quote, payload.updated) })
+          return json({ round: meetings.send(id, text, target, quote, payload.updated, undefined, payload.review) })
         case '/api/stop':
           meetings.stop(id, message)
           break
@@ -210,7 +210,7 @@ server.on('error', (err) => {
   console.error(err.message)
   process.exitCode = 1
 })
-server.listen(port, '0.0.0.0', () => {
+server.listen(port, process.platform === 'win32' ? '127.0.0.1' : '0.0.0.0', () => {
   const bound = server.address()
   if (!bound || typeof bound === 'string') throw Error('没有可用的本地端口')
   meetings = new Meetings(data, runClient)

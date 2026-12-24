@@ -37,6 +37,7 @@ export type Message = {
   state: 'done' | 'waiting' | 'stopped' | 'error'
   target?: Target
   quote?: string
+  review?: true
   round: string
   agentId?: AgentId
   ordinal?: number
