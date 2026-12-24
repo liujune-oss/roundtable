@@ -1,4 +1,5 @@
 import { execFile, spawn } from 'node:child_process'
+import manifest from '../package.json' with { type: 'json' }
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -50,7 +51,7 @@ async function metadata<T>(cwd: string, request: (call: Rpc) => Promise<T>): Pro
   }
   try {
     await call('initialize', {
-      clientInfo: { name: 'roundtable', version: '0.13.0' },
+      clientInfo: { name: manifest.name, version: manifest.version },
     })
     write('initialized', {})
     return await request(call)
