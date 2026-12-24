@@ -1,0 +1,179 @@
+.compose-text {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+}
+.compose-text textarea {
+  flex: 1;
+  min-width: 0;
+}
+.attach-button {
+  flex: none;
+  display: flex;
+  padding: 6px 8px;
+  color: #686b83;
+  margin-top: -3px;
+  gap: 5px;
+  font-size: 12.5px;
+}
+.attach-button:hover:not(:disabled) {
+  color: var(--indigo);
+  background: var(--tint);
+}
+.attach-button svg {
+  width: 16px;
+  height: 16px;
+}
+.queued-files,
+.attachment-cards {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.queued-files {
+  max-height: 132px;
+  overflow-y: auto;
+  margin-bottom: 12px;
+}
+.file-chip,
+.file-card {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  border: 1px solid #e5e4ef;
+  background: #f8f8fd;
+  border-radius: 10px;
+  gap: 8px;
+  padding: 7px 10px;
+}
+.file-chip {
+  font-size: 13px;
+  color: #474863;
+}
+.file-chip > svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--indigo);
+}
+.file-chip span {
+  min-width: 0;
+  max-width: 250px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.file-chip small {
+  white-space: nowrap;
+}
+.file-chip small,
+.file-card small {
+  font-size: 11px;
+  color: var(--sub);
+}
+.file-chip button {
+  padding: 2px;
+}
+.file-chip button svg {
+  width: 14px;
+  height: 14px;
+}
+.attachment-cards {
+  margin-top: 8px;
+}
+.file-card {
+  width: min(100%, 510px);
+  padding: 12px 14px;
+  gap: 12px;
+}
+.file-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 40px;
+  border-radius: 9px;
+  background: #ece9ff;
+  color: var(--indigo);
+}
+.file-icon svg {
+  width: 19px;
+}
+.file-card > div {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.file-card strong {
+  display: block;
+  line-height: 1.6;
+}
+.file-card details {
+  font-size: 12px;
+  color: #6156b0;
+}
+.file-card summary {
+  cursor: pointer;
+  width: fit-content;
+}
+.file-card code {
+  display: block;
+  margin: 6px 0;
+  user-select: all;
+  color: #454962;
+}
+.file-card button {
+  padding: 6px;
+  font-size: 12px;
+  color: var(--sub);
+}
+.file-card button svg {
+  width: 14px;
+}
+.path-entry textarea {
+  resize: vertical;
+  line-height: 1.6;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 10px;
+  font-size: 14px;
+  margin-bottom: 12px;
+  font-weight: 400;
+}
+.path-entry textarea:focus {
+  border-color: #9589f2;
+}
+.upload-error {
+  font-size: 13px;
+  color: #ae3449;
+  margin: 0 0 8px;
+  overflow-wrap: anywhere;
+}
+.composer.file-drop {
+  outline: 2px dashed var(--indigo);
+  background: #f8f7ff;
+}
+@media (max-width: 660px) {
+  .attach-button {
+    padding: 6px;
+  }
+  .attach-button span {
+    display: none;
+  }
+  .file-card {
+    padding: 9px;
+    gap: 7px;
+  }
+  .file-card button {
+    font-size: 11.5px;
+    gap: 3px;
+  }
+  .file-icon {
+    width: 29px;
+    height: 32px;
+  }
+  .file-chip span {
+    max-width: 165px;
+  }
+}

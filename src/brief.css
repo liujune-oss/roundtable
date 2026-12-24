@@ -1,0 +1,251 @@
+.review-scroll {
+  flex: 1;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.brief-page,
+.review-actions > div,
+.pinned {
+  width: min(var(--wide), calc(100% - 80px));
+  margin: auto;
+}
+.brief-page {
+  padding: 37px 0 20px;
+}
+.brief-page > header,
+.review-actions > div,
+.brief-source,
+.brief-source > div,
+.review-actions section > span {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.brief-page > header > span {
+  background: #eeeafe;
+  color: #6954e8;
+  width: 37px;
+  height: 37px;
+  border-radius: 11px;
+  display: grid;
+  place-items: center;
+}
+.brief-page > header svg {
+  width: 20px;
+}
+.brief-page h2 {
+  font-size: 23px;
+}
+.brief-page > header small,
+.draft-badge {
+  color: #945c0c;
+  background: #fff2d8;
+  padding: 3px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+}
+.draft-badge {
+  margin-left: auto;
+  flex: none;
+  font-size: 10px;
+  padding: 1px 5px;
+}
+.brief-source {
+  flex-wrap: wrap;
+  color: var(--sub);
+  font-size: 12.5px;
+  margin: 14px 0 22px;
+  gap: 8px;
+}
+.brief-source button {
+  font-size: 12px;
+  color: #7064bd;
+  padding: 2px 6px;
+  gap: 2px;
+}
+.brief-source button[aria-expanded='true'] svg {
+  transform: rotate(90deg);
+}
+.brief-source svg {
+  width: 14px;
+  height: 14px;
+}
+.brief-source > div {
+  width: 100%;
+  overflow-wrap: anywhere;
+}
+.brief-body section {
+  margin: 0 0 22px;
+  line-height: 1.8;
+  font-size: 14.5px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: #42465a;
+}
+.brief-body h3 {
+  padding: 0;
+  color: #2c2b41;
+  font-size: 14px;
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+.brief-goal,
+.brief-opening {
+  padding: 14px 18px;
+  border-radius: 12px;
+}
+.brief-body .brief-goal {
+  background: #f3f1ff;
+  color: #3f376c;
+}
+.brief-goal h3 {
+  color: #6251ce;
+}
+.brief-opening {
+  background: #f6f7fb;
+}
+.review-actions {
+  padding: 20px 0 24px;
+  border-top: 1px solid var(--line);
+  box-shadow: 0 -8px 20px #34467704;
+}
+.review-actions section {
+  flex: 1;
+  color: #626678;
+  font-size: 13px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.review-actions section > span {
+  gap: 6px;
+}
+.review-actions section > small {
+  font-size: 12px;
+  color: #83889b;
+}
+.pinned {
+  margin: 16px auto 0;
+}
+.pinned button {
+  display: flex;
+  width: 100%;
+  padding: 9px 13px;
+  gap: 9px;
+  text-align: left;
+  background: #f6f5ff;
+  color: #6556d5;
+  font-size: 13px;
+}
+.pinned button:hover:not(:disabled) {
+  background: #efecff;
+}
+.pinned button span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: #69688a;
+}
+dialog:has(.brief-body),
+dialog:has(.brief-edit) {
+  width: min(700px, 94vw);
+}
+.modal:has(.brief-body) footer,
+.brief-edit footer {
+  position: sticky;
+  bottom: -1px;
+  padding: 14px 0;
+  background: #fff;
+  border-top: 1px solid var(--line);
+  align-items: center;
+  flex-wrap: wrap;
+}
+.modal:has(.brief-edit),
+.modal:has(.brief-body) {
+  padding-bottom: 0;
+}
+.brief-edit textarea {
+  border: 1px solid #e1e1ed;
+  padding: 10px 12px;
+  font-size: 14px;
+  font-weight: 400;
+  border-radius: 9px;
+  resize: vertical;
+}
+.brief-edit textarea:focus {
+  border-color: #8a7bf3;
+  box-shadow: 0 0 0 3px #7461ef12;
+}
+.brief-edit .failure {
+  margin-right: auto;
+  flex: 1;
+}
+@media (max-width: 1050px) {
+  .brief-page,
+  .review-actions > div,
+  .pinned {
+    width: calc(100% - 40px);
+  }
+}
+@media (max-width: 670px) {
+  .brief-page {
+    padding-top: 22px;
+  }
+  .review-actions > div {
+    flex-wrap: wrap;
+  }
+  .review-actions section {
+    flex-basis: 100%;
+  }
+  .review-actions button {
+    flex: 1;
+  }
+  .review-actions {
+    padding: 12px 0 16px;
+  }
+  .brief-source {
+    gap: 4px;
+  }
+}
+.ready {
+  flex: 1;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 10px;
+  text-align: center;
+  padding: 15px;
+  overflow: auto;
+}
+.ready svg {
+  color: #5d4ee0;
+  border-radius: 50%;
+  background: #f0eeff;
+  padding: 12px;
+  width: 48px;
+  height: 48px;
+}
+.ready p {
+  color: var(--sub);
+}
+.brief-arrival {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 9px 16px;
+  color: #48436d;
+  background: #f3f1ff;
+  font-size: 13px;
+}
+.brief-arrival span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.brief-arrival button {
+  color: var(--indigo);
+  padding: 3px 6px;
+  font-weight: 550;
+}
