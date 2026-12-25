@@ -1,0 +1,75 @@
+.login-page {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: var(--sidebar, #f6f7fb);
+}
+.login-box {
+  width: min(390px, 100%);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  padding: 30px 32px;
+  box-shadow: 0 12px 40px #19113a0a;
+}
+.login-box .brand {
+  height: auto;
+  margin-bottom: 28px;
+  padding: 0;
+}
+.login-box h2 {
+  margin-bottom: 5px;
+}
+.login-box form button {
+  width: 100%;
+}
+.account-link {
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  margin-top: 6px;
+  flex: none;
+}
+.account-link span,
+.account-row strong,
+.account-row span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.account-link small,
+.account-row small {
+  color: var(--sub);
+  font-size: 12px;
+}
+.account-link small {
+  margin-left: auto;
+}
+.account-link + .sidebar-links {
+  margin-top: 0;
+}
+.account-row,
+.new-project {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-bottom: 10px;
+}
+.account-row button {
+  margin-left: auto;
+  color: var(--indigo);
+  padding: 7px 10px;
+}
+.account-settings .modal p[role],
+.login-box p.failure {
+  margin-top: 12px;
+}
+.account-settings [role='status'] {
+  color: var(--indigo);
+}
+.new-project input {
+  min-width: 0;
+}
+.new-project .outline {
+  padding: 0 10px;
+}

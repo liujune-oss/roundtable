@@ -42,6 +42,58 @@ test('仅发言累积背景，点名一位且引用，不自动触发其他成�
   assert.ok(!('sessions' in store.view(id)))
 })
 
+test('同轮回复单独保存为产出物，不影响其他回答，不新增消息，重启后仍可引用', async (t) => {
+  const { store, id, jobs, open, project } = fixture(t)
+  store.send(id, '试点怎么做？', 'everyone')
+  const [host, first, second] = store.view(id).messages
+  assert.throws(() => store.saveOutput(id, host.id), /已完成的回复/)
+  assert.throws(() => store.saveOutput(id, first.id), /已完成的回复/)
+  jobs[0].resolve({ text: '先小范围试点', session: 'one' })
+  await tick()
+  assert.throws(() => store.saveOutput(store.create('另一个会议', project), first.id), /已完成的回复/)
+  assert.throws(() => store.adopt(id, first.id), /可采纳/)
+  store.saveOutput(id, first.id)
+  const updated = store.view(id).updated
+  store.saveOutput(id, first.id)
+  assert.equal(store.view(id).updated, updated)
+  assert.equal(store.view(id).busy, true)
+  assert.equal(second.savedAt, undefined)
+  jobs[1].resolve({ text: '按周复盘', session: 'two' })
+  await tick()
+  store.saveOutput(id, second.id)
+  const db = open()
+  const { messages } = db.view(id)
+  assert.equal(messages.length, 3)
+  assert.deepEqual(messages.filter((m) => m.savedAt).map((m) => m.text), ['先小范围试点', '按周复盘'])
+  db.send(id, '采纳第一条建议', 'note', first.id)
+  assert.equal(db.view(id).messages.at(-1)?.quote, first.id)
+  assert.equal(jobs.length, 2)
+})
+
+test('删除产出物只移除选中回复的保存标记，不删除或重排聊天记录', async (t) => {
+  const { store, id, jobs, open, project } = fixture(t)
+  store.send(id, '如何验收？', 'everyone')
+  jobs[0].resolve({ text: '方案甲', session: 'a' })
+  jobs[1].resolve({ text: '方案乙', session: 'b' })
+  await tick()
+  const [host, first, second] = store.view(id).messages
+  store.saveOutput(id, first.id)
+  store.saveOutput(id, second.id)
+  const time = first.savedAt!
+  assert.throws(() => store.removeOutput(store.create('另一场', project), first.id, time))
+  assert.throws(() => store.removeOutput(id, host.id, 0))
+  store.removeOutput(id, first.id, time)
+  const db = open()
+  const { messages } = db.view(id)
+  assert.deepEqual(messages.map((m) => m.id), [host.id, first.id, second.id])
+  assert.equal(messages[1].savedAt, undefined)
+  assert.equal(messages[1].text, '方案甲')
+  assert.ok(messages[2].savedAt)
+  db.send(id, '继续', 'note', first.id)
+  assert.equal(db.view(id).messages.at(-1)?.quote, first.id)
+  assert.equal(jobs.length, 2)
+})
+
 test('按会话发送名单，区分同模型席位、默认配置和本轮发言方式', async (t) => {
   const { store, id, jobs } = fixture(t)
   const catalog = knownModels()

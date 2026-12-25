@@ -136,7 +136,7 @@
   flex-wrap: wrap;
   gap: 9px;
 }
-.consensus-card .actions button:first-child,
+.consensus-card .actions > button:first-child,
 .consensus-current button {
   color: var(--indigo);
 }

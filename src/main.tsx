@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { version } from '../package.json'
 import {
   ArrowUp,
+  CircleUserRound,
   Check,
   ChevronDown,
   CircleHelp,
@@ -10,6 +11,7 @@ import {
   Ellipsis,
   FolderClosed,
   FolderOpen,
+  Files,
   LoaderCircle,
   MessageSquare,
   Moon,
@@ -29,8 +31,11 @@ import {
 } from 'lucide-react'
 import {
   defaultAgents,
+  accountAgent,
+  type Account,
   defaultIntegrator,
   consensusPlans,
+  outputTime,
   type ConsensusDepth,
   type Integrator,
   defaultPermissions,
@@ -67,13 +72,26 @@ import {
   targetBusy,
   targetFor,
 } from './identity'
-import { acceptance } from './consensus'
+import { api } from './api'
+import { AccountGate, AccountSettings, NewProject } from './accounts'
+import { OutputDrawer } from './outputs'
 import { BriefPanel } from './brief'
 import { roomUpdate } from './roomEvents'
 
 import { PathForm, PendingFiles, quotePreview, shortName, type PendingFile } from './attachments'
 type Modal =
-  'path' | 'addAgent' | 'new' | 'edit' | 'help' | 'network' | 'delete' | 'members' | 'search' | null
+  | 'path'
+  | 'addAgent'
+  | 'new'
+  | 'edit'
+  | 'help'
+  | 'network'
+  | 'accounts'
+  | 'outputs'
+  | 'delete'
+  | 'members'
+  | 'search'
+  | null
 type State = {
   rooms: RoomInfo[]
   projects: string[]
@@ -94,24 +112,8 @@ type Draft = {
 }
 const initial: Draft = { text: '', target: 'everyone' }
 const linkedId = () => location.hash.match(/^#\/meeting\/([0-9a-f-]{36})$/)?.[1]
-const folder = (path: string) => path.split('/').at(-1)
+const folder = (path: string) => path.split(/[\\/]/).at(-1)
 const labels = { online: '已登录', 'signed-out': '未登录', missing: '未安装', unknown: '未确认' }
-
-async function api<T>(url: string, body?: object): Promise<T> {
-  const response = await fetch(
-    '/api/' + url,
-    body
-      ? {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body),
-        }
-      : { signal: AbortSignal.timeout(20_000) },
-  )
-  const data = await response.json()
-  if (!response.ok) throw Error(data.error)
-  return data
-}
 
 function NetworkSettings({
   state,
@@ -271,7 +273,7 @@ function NetworkSettings({
                   </>
                 )}
               </div>
-              <p>圆桌免登录，能访问的设备均有主持人权限。请只向可信网络开放。</p>
+              <p>网络范围和账号登录分别生效。未启用账号时，能访问的设备均有主持人权限。</p>
             </>
           )}
           {local && previous.mappedHost && <p>原映射地址已保留，仅本机模式下不生效。</p>}
@@ -366,7 +368,9 @@ function ThemeSwitch() {
   )
 }
 
-function App() {
+function App({ account }: { account: Account }) {
+  const storage = (key: string) => (account.owner ? key : account.name + ':' + key)
+  const defaults = (agents: Agent[]) => (account.owner ? agents : agents.map(accountAgent))
   const [state, setState] = useState<State>({
     rooms: [],
     projects: [],
@@ -382,16 +386,18 @@ function App() {
   const [quotaLoading, setQuotaLoading] = useState(false)
   const [modelsLoading, setModelsLoading] = useState(true)
   const [modelSaving, setModelSaving] = useState(false)
-  const [initialAgents, setInitialAgents] = useState<Agent[]>(
-    () =>
-      JSON.parse(sessionStorage.getItem('newAgents') || 'null') ??
-      defaultAgents(JSON.parse(sessionStorage.getItem('newModels') || '{}')),
+  const [initialAgents, setInitialAgents] = useState<Agent[]>(() =>
+    defaults(
+      JSON.parse(sessionStorage.getItem(storage('newAgents')) || 'null') ??
+        defaultAgents(JSON.parse(sessionStorage.getItem(storage('newModels')) || '{}')),
+    ),
   )
   const [initialIntegrator, setInitialIntegrator] = useState<Integrator>(
-    () => JSON.parse(sessionStorage.getItem('newIntegrator') || 'null') ?? defaultIntegrator,
+    () => JSON.parse(sessionStorage.getItem(storage('newIntegrator')) || 'null') ?? defaultIntegrator,
   )
   const integrator = room ? (room.integrator ?? defaultIntegrator) : initialIntegrator
   const agents = room?.agents ?? initialAgents
+  const outputs = room?.messages.filter(outputTime) ?? []
   const targets: Target[] = ['note', ...agents.map((a) => a.id)]
   if (agents.length > 1) targets.push('everyone')
   const [checking, setChecking] = useState(false)
@@ -420,10 +426,10 @@ function App() {
   const [dragging, setDragging] = useState(false)
   const [pendingBrief, setPendingBrief] = useState<string>()
   // An empty id is the unsaved first composer, null means pick the latest meeting.
-  const active = useRef<string | null>(linkedId() ?? (localStorage.getItem('meeting') || null))
+  const active = useRef<string | null>(linkedId() ?? (localStorage.getItem(storage('meeting')) || null))
   const revision = useRef(0)
   const id = room?.id ?? ''
-  const savedTarget = sessionStorage.getItem('target:' + id) as Target
+  const savedTarget = sessionStorage.getItem(storage('target:') + id) as Target
   const firstQuestion = room?.brief?.confirmedAt && !room.messages.length ? room.brief.opening : ''
   const draft: Draft = {
     ...drafts[id],
@@ -454,7 +460,7 @@ function App() {
     if (next.review === undefined && ('quote' in next || (next.target && next.target !== draft.target)))
       next.review = false
     if (next.target)
-      sessionStorage.setItem('target:' + id, next.target === 'consensus' ? 'note' : next.target)
+      sessionStorage.setItem(storage('target:') + id, next.target === 'consensus' ? 'note' : next.target)
     setDrafts((current) => ({ ...current, [id]: { ...(current[id] ?? draft), ...next } }))
   }
   function enqueue(added: PendingFile[]) {
@@ -474,13 +480,13 @@ function App() {
     return true
   }
   function moveDraft(next: string) {
-    sessionStorage.setItem('target:' + next, draft.target === 'consensus' ? 'note' : draft.target)
-    sessionStorage.removeItem('target:')
-    sessionStorage.removeItem('newModels')
-    sessionStorage.removeItem('newAgents')
-    sessionStorage.removeItem('newIntegrator')
+    sessionStorage.setItem(storage('target:') + next, draft.target === 'consensus' ? 'note' : draft.target)
+    sessionStorage.removeItem(storage('target:'))
+    sessionStorage.removeItem(storage('newModels'))
+    sessionStorage.removeItem(storage('newAgents'))
+    sessionStorage.removeItem(storage('newIntegrator'))
     setInitialIntegrator(defaultIntegrator)
-    setInitialAgents(defaultAgents())
+    setInitialAgents(defaults(defaultAgents()))
     setDrafts((d) => ({ ...d, '': initial, [next]: draft }))
   }
   const status = { codex: labels[health.codex], antigravity: labels[health.antigravity] }
@@ -530,7 +536,7 @@ function App() {
       if (missing && removing.current !== active.current) setToast('链接中的会议已删除或不存在。')
       active.current = next?.id ?? (keepComposer ? '' : null)
       history.replaceState(null, '', next ? '#/meeting/' + next.id : '/')
-      localStorage.setItem('meeting', next?.id ?? '')
+      localStorage.setItem(storage('meeting'), next?.id ?? '')
       setRoom(detail)
       setState(data)
       setLoading(false)
@@ -587,9 +593,9 @@ function App() {
     if (!room) {
       if (editor) {
         setInitialIntegrator(editor)
-        sessionStorage.setItem('newIntegrator', JSON.stringify(editor))
+        sessionStorage.setItem(storage('newIntegrator'), JSON.stringify(editor))
       }
-      sessionStorage.setItem('newAgents', JSON.stringify(next))
+      sessionStorage.setItem(storage('newAgents'), JSON.stringify(next))
       setInitialAgents(next)
     } else {
       setModelSaving(true)
@@ -676,6 +682,7 @@ function App() {
       if (!document.hidden) void loadQuotas()
     }, 60000)
     const stream = new EventSource('/api/events?follow=1')
+    stream.addEventListener('signed-out', () => location.reload())
     stream.onmessage = (event) => handleEvent(event.data)
     stream.onerror = () => setOffline(true)
     void refresh()
@@ -768,7 +775,7 @@ function App() {
         const target = deleteTarget.id
         removing.current = target
         await api('delete', { id: target, updated: deleteTarget.updated })
-        sessionStorage.removeItem('target:' + target)
+        sessionStorage.removeItem(storage('target:') + target)
         setDrafts((d) => {
           const { [target]: removed, ...rest } = d
           return rest
@@ -867,11 +874,12 @@ function App() {
       setToast((err as Error).message)
     }
   }
-  async function adopt(report: Message) {
+  async function saveOutput(reply: Message, action: 'output' | 'adopt') {
     try {
-      await api('send', { id, text: acceptance, target: 'note', quote: report.id })
+      await api(action, { id, message: reply.id })
       await refresh()
-      setToast('已记录采纳，未执行任何写入任务')
+      if (active.current === id)
+        setToast(action === 'adopt' ? '共识报告已采纳并保存至「产出物」' : '已保存至「产出物」')
     } catch (e) {
       setToast((e as Error).message)
     }
@@ -1168,15 +1176,22 @@ function App() {
             </div>
           </div>
         </div>
+        <button className="help account-link" onClick={() => show('accounts')}>
+          <CircleUserRound size={17} />
+          <span>{account.enabled ? account.name : '账号设置'}</span>
+          <small>{account.enabled ? (account.owner ? '主账号' : '我的账号') : '未启用'}</small>
+        </button>
         <div className="sidebar-links">
           <button className="help" onClick={() => show('help')}>
             <CircleHelp size={17} />
             使用说明
           </button>
-          <button className="help" onClick={() => show('network')} disabled={loading || offline}>
-            <Network size={17} />
-            网络设置
-          </button>
+          {account.owner && (
+            <button className="help" onClick={() => show('network')} disabled={loading || offline}>
+              <Network size={17} />
+              网络设置
+            </button>
+          )}
         </div>
       </aside>
       <main>
@@ -1205,6 +1220,17 @@ function App() {
               <ModelAvatar key={a.id} name={agentTitle(a, agents, catalog)} />
             ))}
             <span>{1 + agents.length} 位成员</span>
+          </button>
+          <button
+            className="outputs-toggle"
+            aria-label="产出物"
+            title="产出物"
+            aria-haspopup="dialog"
+            onClick={() => show('outputs')}
+          >
+            <Files size={16} />
+            <span>产出物</span>
+            {outputs.length > 0 && <b>{outputs.length}</b>}
           </button>
           <ThemeSwitch />
         </header>
@@ -1243,7 +1269,7 @@ function App() {
                 room={room}
                 pending={pending}
                 discuss={discuss}
-                adopt={adopt}
+                saveOutput={saveOutput}
                 catalog={catalog}
                 quote={quote}
                 stop={stop}
@@ -1521,9 +1547,27 @@ function App() {
           </div>
         )}
       </main>
+      {modal === 'outputs' && (
+        <OutputDrawer
+          key={id}
+          outputs={outputs}
+          catalog={catalog}
+          messages={room?.messages ?? []}
+          remove={async (message) => {
+            await api('output/remove', { id, message: message.id, savedAt: outputTime(message) })
+            await refresh()
+          }}
+          close={() => show(null)}
+          quote={(report) => {
+            show(null)
+            quote(report)
+            requestAnimationFrame(() => input.current?.focus())
+          }}
+        />
+      )}
       {modal === 'path' && (
         <Dialog title="添加本地路径" close={() => show(null)}>
-          <PathForm add={enqueue} close={() => show(null)} />
+          <PathForm limited={!account.owner} add={enqueue} close={() => show(null)} />
           {error && <p className="failure">{error}</p>}
         </Dialog>
       )}
@@ -1569,7 +1613,9 @@ function App() {
                 <label>
                   项目目录
                   <input
-                    value={path}
+                    readOnly={!account.owner}
+                    value={account.owner ? path : folder(path)}
+                    title={path}
                     placeholder="输入运行圆桌的 Mac 上的项目绝对路径"
                     disabled={modal === 'edit' && (!!room?.messages.length || !!room?.brief?.confirmedAt)}
                     onChange={(e) => setPath(e.target.value)}
@@ -1593,7 +1639,13 @@ function App() {
                         </button>
                       ))}
                     </div>
-                    <p>请选择可信目录。成员默认可修改项目、联网搜索和读写笔记。可在成员管理中调整。</p>
+                    <NewProject
+                      home={account.home}
+                      select={(path) => {
+                        setPath(path)
+                        void refresh()
+                      }}
+                    />
                   </>
                 )}
               </>
@@ -1616,6 +1668,7 @@ function App() {
       {(modal === 'members' || modal === 'addAgent') && (
         <Dialog title={editMember ? '权限设置' : '成员管理'} close={() => show(null)}>
           <Members
+            limited={!account.owner}
             adding={modal === 'addAgent'}
             initialAgent={agents.find((a) => a.id === editMember)}
             close={() => show(null)}
@@ -1650,7 +1703,8 @@ function App() {
           </div>
         </Dialog>
       )}
-      {modal === 'network' && (
+      {modal === 'accounts' && <AccountSettings account={account} close={() => show(null)} />}
+      {modal === 'network' && account.owner && (
         <NetworkSettings
           state={state}
           close={() => show(null)}
@@ -1670,7 +1724,8 @@ function App() {
             搜索项目内容，也可联网搜索。普通讨论无需改文件。禁止删除是对成员的指令，客户端写权限仍可能允许删除。重要改动前请保留备份。
           </p>
           <p>
-            在左下角「网络设置」选择访问范围。圆桌无需访问码，能访问的设备都有主持人权限，包括要求成员查阅和修改笔记。请只在可信网络使用。
+            主账号可从左下角管理同事账号和网络设置。启用账号后，每个人只能看到自己的会议。同事账号不能使用
+            Shell 和 Obsidian。所有人共用本机客户端和额度，请只在可信网络使用。
           </p>
           <h4>02　控制发言</h4>
           <p>
@@ -1681,7 +1736,7 @@ function App() {
             轮交叉评审。整合人使用独立会话提出方案，不投票。发送前请核对调用次数。
           </p>
           <p>
-            共识讨论期间禁止写入项目和笔记。采纳只记录主持人的决定，继续讨论只填入草稿。可在成员管理中单独设置方案整合
+            共识讨论期间禁止写入项目和笔记。采纳后报告保存到右上角「产出物」，不发送消息。成员回复和共识报告也可点击「保存为产出物」，供查看、下载或引用。单独保存报告不代表采纳。继续讨论只填入草稿。可在成员管理中单独设置方案整合
             Agent。
           </p>
           <h4>03　管理成员和模型</h4>
@@ -1728,4 +1783,6 @@ function App() {
   )
 }
 
-createRoot(document.getElementById('root')!).render(<App />)
+createRoot(document.getElementById('root')!).render(
+  <AccountGate>{(account) => <App account={account} />}</AccountGate>,
+)

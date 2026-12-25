@@ -191,10 +191,12 @@ export function MemberQuota({
 }
 
 function PermissionFields({
+  limited,
   value,
   change,
   blocked,
 }: {
+  limited: boolean
   value: Permissions
   change: (next: Permissions) => void
   blocked: boolean
@@ -220,7 +222,10 @@ function PermissionFields({
           className="right-switch"
           role="switch"
           aria-checked={active}
-          disabled={patch.obsidian === 'write' && value.obsidian === 'off'}
+          disabled={
+            (limited && ('shell' in patch || 'obsidian' in patch)) ||
+            (patch.obsidian === 'write' && value.obsidian === 'off')
+          }
           onClick={() => change({ ...value, ...patch })}
         >
           {label}
@@ -232,6 +237,7 @@ function PermissionFields({
 }
 
 type Props = {
+  limited: boolean
   adding: boolean
   initialAgent?: Agent
   close: () => void
@@ -246,6 +252,7 @@ type Props = {
   error: string
 }
 export function Members({
+  limited,
   adding,
   initialAgent,
   close,
@@ -264,7 +271,10 @@ export function Members({
   const [harness, setHarness] = useState<Member | undefined>(initialAgent?.harness)
   const [model, setModel] = useState(initialAgent?.model ?? '')
   const [effort, setEffort] = useState(initialAgent?.effort)
-  const [permissions, setPermissions] = useState<Permissions>(initialAgent?.permissions ?? defaultPermissions)
+  const defaults: Permissions = limited
+    ? { ...defaultPermissions, shell: false, obsidian: 'off' }
+    : defaultPermissions
+  const [permissions, setPermissions] = useState<Permissions>(initialAgent?.permissions ?? defaults)
   const [fault, setFault] = useState('')
   const options = harness ? catalog[harness] : []
   const editor: Agent = { ...integrator, id: 'agent-integrator' }
@@ -290,7 +300,7 @@ export function Members({
     setHarness(agent === 'new' ? undefined : agent.harness)
     setModel(agent === 'new' ? '' : agent.model)
     setEffort(agent === 'new' ? undefined : agent.effort)
-    setPermissions(agent === 'new' ? defaultPermissions : (agent.permissions ?? defaultPermissions))
+    setPermissions(agent === 'new' ? defaults : (agent.permissions ?? defaults))
     setFault('')
   }
   async function submit() {
@@ -432,7 +442,13 @@ export function Members({
         )}
         {!integrating && (
           <>
-            <PermissionFields value={permissions} blocked={blocked} change={setPermissions} />
+            <PermissionFields
+              limited={limited}
+              value={permissions}
+              blocked={blocked}
+              change={setPermissions}
+            />
+            {limited && <p>同事账号不可使用 Shell 和 Obsidian。</p>}
             {harness === 'antigravity' && !permissions.web && (
               <p>网页读取已禁用。内置搜索由成员遵守禁用指令。</p>
             )}

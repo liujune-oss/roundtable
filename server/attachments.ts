@@ -7,6 +7,7 @@ import { basename, join, resolve } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { fileURLToPath } from 'node:url'
 import { attachmentLimit, uploadLimit, type Attachment } from '../src/types.ts'
+import { inside } from './projects.ts'
 import { InputError } from './briefs.ts'
 
 function roomFolder(dir: string, id: string) {
@@ -18,7 +19,7 @@ export function deleteUploads(dir: string, id: string) {
   rmSync(roomFolder(dir, id), { recursive: true, force: true })
 }
 
-export function localFile(value: string, project: string): Attachment {
+export function localFile(value: string, project: string, home?: string): Attachment {
   const input = value.trim().replace(/^(['"])(.*)\1$/, '$2')
   if (!input || /[\x00-\x1f*]/.test(input)) throw new InputError('请填写有效的本机文件路径。')
   try {
@@ -27,12 +28,15 @@ export function localFile(value: string, project: string): Attachment {
       : input.startsWith('~/')
         ? join(homedir(), input.slice(2))
         : resolve(project, input)
+    if (home && !inside(home, full)) throw Error()
     const path = realpathSync(full)
+    if (home && !inside(home, path)) throw Error()
     const stat = statSync(path)
     if (!stat.isFile() || /[\x00-\x1f*]/.test(path)) throw Error()
     accessSync(path, constants.R_OK)
     return { name: basename(path), path, size: stat.size, source: 'local' }
   } catch {
+    if (home) throw new InputError('请选择自己账号目录内的可读文件。')
     throw new InputError('找不到可读文件「' + basename(input) + '」，请检查路径。文件夹不能作为附件。')
   }
 }
@@ -54,6 +58,7 @@ export async function receiveFiles(
   id: string,
   project: string,
   commit: (files: Attachment[], text: string, quote?: string) => string,
+  home?: string,
 ) {
   const batch = join(roomFolder(dir, id), randomUUID())
   if (!req.headers['content-type']?.startsWith('multipart/form-data;'))
@@ -95,7 +100,7 @@ export async function receiveFiles(
     else if (key === 'path') {
       if (files.length >= attachmentLimit) return full()
       try {
-        files.push(localFile(value, project))
+        files.push(localFile(value, project, home))
       } catch (e) {
         error = e as Error
       }

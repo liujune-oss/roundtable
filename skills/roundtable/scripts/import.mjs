@@ -2,6 +2,7 @@
 import { parseArgs } from 'node:util'
 import { execFileSync } from 'node:child_process'
 import { realpathSync, readFileSync, existsSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { resolve } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
 
@@ -44,6 +45,7 @@ async function main() {
     )
   )
     throw Error('仅接受 title、sections 和 opening 字段，请勿传入完整对话。')
+  let requiresKey = false
   async function ready() {
     let res
     try {
@@ -52,7 +54,9 @@ async function main() {
       if (err.cause?.code === 'ECONNREFUSED') return false
       throw Error('本地圆桌服务连接失败。')
     }
-    if (!res.ok || (await res.json()).protocol !== 'roundtable-brief-v1')
+    const info = res.ok && (await res.json())
+    requiresKey = !!info.requiresKey
+    if (info.protocol !== 'roundtable-brief-v1')
       throw Error('本地端口未运行支持简报导入的 Roundtable，未发送简报。')
     return true
   }
@@ -67,9 +71,18 @@ async function main() {
     }
     if (!(await ready())) throw Error('圆桌尚未启动，请先打开圆桌会议.app 或手动启动服务。')
   }
+  const headers = { Origin: origin, 'Content-Type': 'application/json', 'X-Roundtable-Import': 'codex-v1' }
+  if (requiresKey) {
+    const dir =
+      process.env.ROUNDTABLE_DATA ??
+      (process.platform === 'win32'
+        ? resolve(process.env.LOCALAPPDATA, 'Roundtable/meetings')
+        : resolve(homedir(), 'Library/Application Support/Roundtable/meetings'))
+    headers['X-Roundtable-Key'] = JSON.parse(readFileSync(resolve(dir, 'accounts.json'), 'utf8')).importKey
+  }
   const res = await fetch(origin + '/api/import', {
     method: 'POST',
-    headers: { Origin: origin, 'Content-Type': 'application/json', 'X-Roundtable-Import': 'codex-v1' },
+    headers,
     body: JSON.stringify({ ...input, project, threadId }),
     redirect: 'error',
     signal: AbortSignal.timeout(10000),

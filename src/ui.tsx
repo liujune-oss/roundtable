@@ -1,8 +1,10 @@
-import { ConsensusCard, acceptance } from './consensus'
+import { ConsensusCard } from './consensus'
 import { copyText } from './clipboard'
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   AtSign,
+  BookmarkPlus,
+  Check,
   ChevronDown,
   CircleStop,
   Copy,
@@ -21,6 +23,7 @@ import remarkGfm from 'remark-gfm'
 import {
   type AgentId,
   modelHint,
+  outputTime,
   type ModelCatalog,
   type ModelOption,
   type Message,
@@ -52,10 +55,12 @@ export function TargetIcon({ target, name }: { target: Target; name: string }) {
 export function Dialog({
   title,
   close,
+  className,
   children,
 }: {
   title: string
   close: () => void
+  className?: string
   children: ReactNode
 }) {
   const ref = useRef<HTMLDialogElement>(null)
@@ -67,6 +72,7 @@ export function Dialog({
   }, [])
   return (
     <dialog
+      className={className}
       ref={ref}
       onCancel={close}
       onClick={(e) => {
@@ -111,7 +117,7 @@ export function Welcome({ fill }: { fill: (text: string) => void }) {
   )
 }
 
-function renderMarkdown(text: string) {
+export function renderMarkdown(text: string) {
   return (
     <div className="markdown">
       <Markdown
@@ -134,11 +140,51 @@ function renderMarkdown(text: string) {
   )
 }
 
+function MessageActions({
+  message,
+  save,
+  toast,
+}: {
+  message: Message
+  save: () => Promise<void>
+  toast: (text: string) => void
+}) {
+  const [saving, setSaving] = useState(false)
+  const saved = !!outputTime(message)
+  return (
+    <span className="copy-save">
+      <button
+        onClick={() =>
+          copyText([message.text, ...(message.attachments ?? []).map((f) => f.path)].join('\n')).then(
+            () => toast(message.consensus ? '已复制报告' : '已复制'),
+            () => toast('未能访问剪贴板'),
+          )
+        }
+      >
+        <Copy />
+        {message.consensus ? '复制报告' : '复制'}
+      </button>
+      {message.from !== 'host' && (
+        <button
+          disabled={saving || saved}
+          onClick={() => {
+            setSaving(true)
+            void save().finally(() => setSaving(false))
+          }}
+        >
+          {saved ? <Check /> : <BookmarkPlus />}
+          {saved ? '已保存为产出物' : '保存为产出物'}
+        </button>
+      )}
+    </span>
+  )
+}
+
 export function Thread({
   room,
   pending,
   discuss,
-  adopt,
+  saveOutput,
   catalog,
   quote,
   stop,
@@ -147,7 +193,7 @@ export function Thread({
   room: Room
   pending: Message[]
   discuss: (m: Message) => void
-  adopt: (m: Message) => Promise<void>
+  saveOutput: (m: Message, action: 'output' | 'adopt') => Promise<void>
   catalog: ModelCatalog
   quote: (msg: Message, next?: AgentId) => void
   stop: (message: string) => void
@@ -184,6 +230,7 @@ export function Thread({
           const author = senderId(m)
           const time = new Date(m.time)
           const day = time.toLocaleDateString('zh-CN')
+          const actions = <MessageActions message={m} save={() => saveOutput(m, 'output')} toast={toast} />
           return (
             <div key={m.id}>
               {(!i || day !== new Date(room.messages[i - 1].time).toLocaleDateString('zh-CN')) && (
@@ -196,11 +243,8 @@ export function Thread({
                     question={messages.get(m.round)?.text ?? ''}
                     stop={() => stop(m.id)}
                     continueDiscussion={() => discuss(m)}
-                    adopt={() => adopt(m)}
-                    adopted={room.messages.some(
-                      (note) => note.target === 'note' && note.quote === m.id && note.text === acceptance,
-                    )}
-                    toast={toast}
+                    adopt={() => saveOutput(m, 'adopt')}
+                    actions={actions}
                     render={renderMarkdown}
                   />
                 </div>
@@ -269,17 +313,7 @@ export function Thread({
                                   <AtSign />请 {agentTitle(agent, room.agents, catalog)} 评价
                                 </button>
                               ))}
-                          <button
-                            onClick={() =>
-                              copyText([m.text, ...(m.attachments ?? []).map((f) => f.path)].join('\n')).then(
-                                () => toast('已复制'),
-                                () => toast('未能访问剪贴板'),
-                              )
-                            }
-                          >
-                            <Copy />
-                            复制
-                          </button>
+                          {actions}
                         </footer>
                       </>
                     )}

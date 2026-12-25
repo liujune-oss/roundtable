@@ -1,5 +1,6 @@
 import type { IncomingMessage } from 'node:http'
 import { receiveFiles, deleteUploads } from './attachments.ts'
+import { checkProject } from './projects.ts'
 import { randomUUID } from 'node:crypto'
 import {
   mkdirSync,
@@ -14,6 +15,9 @@ import {
 import { join, isAbsolute } from 'node:path'
 import {
   maxAgents,
+  accountAgent,
+  canAdopt,
+  outputTime,
   selectedModel,
   defaultAgents,
   defaultPermissions,
@@ -45,7 +49,8 @@ type Stored = Room & {
   sessions: Partial<Record<AgentId, MemberSession>>
 }
 
-function projectPath(value: unknown) {
+function projectPath(value: unknown, home?: string) {
+  if (home) checkProject(home, value)
   if (typeof value === 'string' && isAbsolute(value)) {
     try {
       const path = realpathSync(value)
@@ -66,16 +71,37 @@ export class Meetings {
   private changedAt = new WeakMap<Agent, number>()
   onChange: (importedId?: string) => void = () => {}
 
-  constructor(dir: string, run: Runner) {
+  readonly home?: string
+  constructor(dir: string, run: Runner, home?: string) {
+    this.home = home
     this.dir = dir
-    this.run = run
+    this.run = home
+      ? async (request) => {
+          checkProject(home, request.project)
+          return run(request)
+        }
+      : run
     mkdirSync(dir, { recursive: true, mode: 0o700 })
     for (const file of readdirSync(dir).filter((s) => /^[0-9a-f-]{36}\.json$/.test(s))) {
       const room: Stored = JSON.parse(readFileSync(join(dir, file), 'utf8'))
       if (room.id + '.json' !== file) throw Error('会议文件 ID 不匹配')
       room.agents ??= defaultAgents(room.models)
+      if (home) room.agents = room.agents.map(accountAgent)
       delete room.models
       reconcileAgyLabels(room.messages, room.sessions.antigravity?.id)
+      // v0.20 recorded adoption as a host note. Keep that history intact.
+      const reports = new Map(room.messages.filter(canAdopt).map((m) => [m.id, m.consensus]))
+      for (const m of room.messages) {
+        if (
+          m.from === 'host' &&
+          m.target === 'note' &&
+          m.quote &&
+          m.text === '采纳这份共识报告中的候选方案。'
+        ) {
+          const report = reports.get(m.quote)
+          if (report) report.adoptedAt ??= m.time
+        }
+      }
       this.rooms.set(room.id, room)
       if (room.busy) {
         for (const msg of room.messages) {
@@ -123,6 +149,46 @@ export class Meetings {
     for (const a of room.agents) if (a.id === a.harness && a.model) models[a.harness] = a.model
     return { ...room, models, draft: !!room.brief && !room.brief.confirmedAt, count: room.messages.length }
   }
+  adopt(id: string, message: string) {
+    this.updateOutput(id, message, 'adopt')
+  }
+  saveOutput(id: string, message: string) {
+    this.updateOutput(id, message, 'save')
+  }
+  removeOutput(id: string, message: string, savedAt: number) {
+    this.updateOutput(id, message, 'remove', savedAt)
+  }
+  private updateOutput(id: string, message: string, action: 'save' | 'adopt' | 'remove', expected?: number) {
+    const room = this.get(id)
+    const reply = room.messages.find((m) => m.id === message)
+    const before = room.updated
+    const previous = reply?.savedAt
+    const now = Math.max(Date.now(), before + 1)
+    if (action === 'adopt') {
+      if (!reply || !canAdopt(reply)) throw new InputError('请选择本场会议中可采纳的共识报告。')
+      if (reply.consensus.adoptedAt) return
+      reply.consensus.adoptedAt = now
+      reply.savedAt = now
+    } else if (action === 'remove') {
+      if (!reply || !expected || outputTime(reply) !== expected)
+        throw new InputError('产出物已变更或已删除，请重新确认。')
+      if (reply.consensus?.adoptedAt) reply.savedAt = 0
+      else delete reply.savedAt
+    } else {
+      if (!reply || reply.from === 'host' || reply.state !== 'done' || !reply.text.trim())
+        throw new InputError('请选择本场会议中已完成的回复。')
+      if (outputTime(reply)) return
+      reply.savedAt = now
+    }
+    try {
+      this.save(room, [])
+    } catch (error) {
+      if (action === 'adopt') delete reply.consensus!.adoptedAt
+      reply.savedAt = previous
+      room.updated = before
+      throw error
+    }
+  }
   create(
     title: string,
     project: string,
@@ -134,7 +200,7 @@ export class Meetings {
   }
   importDraft(input: unknown) {
     const data = parseImport(input)
-    data.project = projectPath(data.project)
+    data.project = projectPath(data.project, this.home)
     const key = importKey(data)
     const existing = Array.from(this.rooms.values()).find((r) => r.importKey === key)
     if (existing) {
@@ -156,7 +222,8 @@ export class Meetings {
     if (typeof confirm !== 'boolean' || (brief.confirmedAt && !confirm))
       throw new InputError('已确认的简报不能退回草稿。')
     const data = parseBrief(sections, opening)
-    if (confirm && projectPath(room.project) !== room.project) throw new InputError('请重新检查项目目录。')
+    if (confirm && projectPath(room.project, this.home) !== room.project)
+      throw new InputError('请重新检查项目目录。')
     room.brief = { ...brief, ...data, version: version + 1, confirmedAt: confirm ? Date.now() : undefined }
     this.save(room)
   }
@@ -171,9 +238,9 @@ export class Meetings {
       ...extra,
       id: randomUUID(),
       title: field(title, 60),
-      project: projectPath(project),
+      project: projectPath(project, this.home),
       sessions: {},
-      agents: agents.map((a) => ({ ...a })),
+      agents: this.home ? agents.map(accountAgent) : agents.map((a) => ({ ...a })),
       messages: [],
       updated: Date.now(),
       busy: false,
@@ -187,6 +254,7 @@ export class Meetings {
     const room = this.get(id)
     if (room.busy) throw new InputError('请等待本轮结束后再修改成员。')
     if (room.updated !== updated) throw new InputError('会议已更新，请重新打开成员管理。')
+    if (this.home) agents = agents.map(accountAgent)
     if (agents.length > maxAgents || new Set(agents.map((a) => a.id)).size !== agents.length)
       throw new InputError('最多添加 3 位独立成员。')
     for (const agent of agents) {
@@ -218,7 +286,7 @@ export class Meetings {
     if (project !== room.project) {
       if (room.messages.length || room.brief?.confirmedAt)
         throw new InputError('已开始的会议不能更换项目，请新建会议。')
-      room.project = projectPath(project)
+      room.project = projectPath(project, this.home)
     }
     room.title = field(title, 60)
     this.save(room)
@@ -237,10 +305,18 @@ export class Meetings {
     const room = this.get(id)
     if (room.brief && !room.brief.confirmedAt) throw new InputError('请先确认简报。')
     const project = room.project
-    return receiveFiles(req, this.dir, id, project, (files, text, quote) => {
-      if (this.get(id).project !== project) throw new InputError('会议项目已更改，请重新选择文件。')
-      return this.send(id, text, 'note', quote, undefined, files)
-    })
+    if (this.home) checkProject(this.home, project)
+    return receiveFiles(
+      req,
+      this.dir,
+      id,
+      project,
+      (files, text, quote) => {
+        if (this.get(id).project !== project) throw new InputError('会议项目已更改，请重新选择文件。')
+        return this.send(id, text, 'note', quote, undefined, files)
+      },
+      this.home,
+    )
   }
   send(
     id: string,
@@ -289,7 +365,7 @@ export class Meetings {
           senderId(cited) === target))
     )
       throw new InputError('请引用另一位成员已完成的回答并单独点名评价者。')
-    if (target !== 'note' && projectPath(room.project) !== room.project)
+    if (target !== 'note' && projectPath(room.project, this.home) !== room.project)
       throw new InputError('项目路径已发生变化。')
     const round = randomUUID()
     const host: Message = {

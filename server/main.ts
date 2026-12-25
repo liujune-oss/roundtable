@@ -2,10 +2,12 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { once } from 'node:events'
 import { isDeepStrictEqual } from 'node:util'
 import { networkPolicy, readNetwork } from './network.ts'
-import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync, rmSync } from 'node:fs'
+import { existsSync, readFileSync, renameSync, writeFileSync, rmSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
 import { basename, extname, join, resolve } from 'node:path'
+import { Accounts } from './accounts.ts'
+import { createProject, homeFor, projects } from './projects.ts'
 import { Meetings, InputError } from './meetings.ts'
 import { health, runClient } from './clients.ts'
 import { catalog, modelId, quotas } from './models.ts'
@@ -33,11 +35,12 @@ async function initialModels(input?: ModelChoices) {
 const port = Number(process.env.PORT ?? 4317)
 const root = resolve(import.meta.dirname, '..')
 const data = process.env.ROUNDTABLE_DATA ?? join(homedir(), 'Library/Application Support/Roundtable/meetings')
+const accounts = new Accounts(data)
 let network = readNetwork(data)
 let updatingNetwork = false
 const subscribers = new Map<
   ServerResponse,
-  { follow: boolean; viaMapping: boolean; address?: string; endpoint: string }
+  { store: Meetings; token: string; follow: boolean; viaMapping: boolean; address?: string; endpoint: string }
 >()
 function allowed(address: string | undefined, viaMapping: boolean, endpoint: string) {
   return (
@@ -46,16 +49,32 @@ function allowed(address: string | undefined, viaMapping: boolean, endpoint: str
   )
 }
 
-function projects() {
-  const dir = process.env.ROUNDTABLE_PROJECTS ?? join(homedir(), 'project')
-  const paths = new Set([root])
-  if (existsSync(dir)) {
-    for (const file of readdirSync(dir, { withFileTypes: true })) {
-      if (file.isDirectory() && !file.name.startsWith('.')) paths.add(join(dir, file.name))
+const stores = new Map<string, Meetings>()
+function storeFor(user: string) {
+  const existing = stores.get(user)
+  if (existing) return existing
+  const store = user
+    ? new Meetings(join(data, 'users', user), runClient, homeFor(user))
+    : new Meetings(data, runClient)
+  stores.set(user, store)
+  store.onChange = (importedId) => {
+    for (const [sub, connection] of subscribers) {
+      if (connection.store !== store) continue
+      const event = connection.follow && importedId ? 'imported:' + importedId : 'changed'
+      sub.write('data: ' + event + '\n\n')
     }
   }
-  return [...paths]
+  return store
 }
+function closeExpired() {
+  for (const [sub, connection] of subscribers)
+    if (accounts.identify(connection.token) === undefined) {
+      subscribers.delete(sub)
+      sub.end('event: signed-out\ndata: logout\n\n')
+    }
+}
+setInterval(closeExpired, 60000).unref()
+storeFor('')
 
 async function body(req: IncomingMessage) {
   if (req.headers['content-type'] !== 'application/json') throw new InputError('请求格式错误。')
@@ -113,17 +132,60 @@ const server = createServer(async (req, res) => {
     res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify(value))
   }
   try {
+    const local = remoteAddress === '127.0.0.1' && localAddress === '127.0.0.1' && !viaMapping
+    const token =
+      req.headers.cookie
+        ?.split(/; */)
+        .find((c) => c.startsWith('roundtable_' + localPort + '='))
+        ?.split('=')[1] ?? ''
+    const name = accounts.identify(token)
+    const owner = name === accounts.owner
+    const skill =
+      local &&
+      req.method === 'POST' &&
+      url === '/api/import' &&
+      accounts.acceptsImport(req.headers['x-roundtable-key'])
+    const unauthorized = () => json({ error: '请登录圆桌。' }, 401)
+    const forbidden = () => json({ error: '当前账号没有操作权限。' }, 403)
+    if (req.method === 'GET' && url === '/api/import-info')
+      return json({ protocol: 'roundtable-brief-v1', ...(accounts.enabled && { requiresKey: true }) })
+    if (req.method === 'GET' && url === '/api/session') {
+      if (name === undefined) return json(null)
+      return json({
+        name,
+        owner,
+        enabled: accounts.enabled,
+        local,
+        ...(owner ? { members: accounts.list() } : { home: homeFor(name) }),
+      })
+    }
+    if (req.method === 'POST' && (url === '/api/setup' || url === '/api/login')) {
+      const payload = await body(req)
+      const setup = url === '/api/setup'
+      if ((setup && (!local || accounts.enabled)) || (!setup && !accounts.enabled)) return forbidden()
+      if (setup) await accounts.setup(payload.name, payload.password)
+      const user = setup
+        ? accounts.owner
+        : await accounts.login(payload.name, payload.password, remoteAddress!)
+      res.setHeader('Set-Cookie', accounts.cookie(localPort!, token, user))
+      closeExpired()
+      return json({ ok: true })
+    }
+    if (name === undefined && !skill && (req.method !== 'GET' || url.startsWith('/api/')))
+      return unauthorized()
+    const meetings = storeFor(owner || skill || name === undefined ? '' : name)
     if (req.method === 'GET') {
-      if (url === '/api/import-info') return json({ protocol: 'roundtable-brief-v1' })
       if (url === '/api/state')
         return json({
           rooms: meetings.list(),
-          projects: projects(),
-          mappedHost: network.config.mappedHost,
-          network: network.config,
-          viaMapping,
-          clientAddress: remoteAddress,
-          localPort,
+          projects: projects(meetings.home),
+          ...(owner && {
+            mappedHost: network.config.mappedHost,
+            network: network.config,
+            viaMapping,
+            clientAddress: remoteAddress,
+            localPort,
+          }),
         })
       if (url === '/api/models' || url === '/api/models?refresh=1')
         return json(await catalog(url.endsWith('?refresh=1')))
@@ -135,6 +197,8 @@ const server = createServer(async (req, res) => {
         res.writeHead(200, { 'Content-Type': 'text/event-stream', Connection: 'close' })
         res.write('data: connected\n\n')
         subscribers.set(res, {
+          store: meetings,
+          token,
           follow: url.endsWith('?follow=1'),
           viaMapping,
           address: remoteAddress,
@@ -158,8 +222,25 @@ const server = createServer(async (req, res) => {
         res.writeHead(403).end()
         return
       }
+      if (!skill && accounts.identify(token) !== name) return unauthorized()
+      if (!owner && !skill && ['/api/network', '/api/mapping', '/api/accounts', '/api/import'].includes(url))
+        return forbidden()
       const { id, title, project, text, target, quote, message, member, model, models } = payload
       switch (url) {
+        case '/api/logout':
+          res.setHeader('Set-Cookie', accounts.cookie(localPort!, token))
+          closeExpired()
+          return json({ ok: true })
+        case '/api/accounts':
+          if (!accounts.enabled || !owner) return forbidden()
+          await accounts.member(payload.name, payload.password, payload.reset === true)
+          closeExpired()
+          return json({ members: accounts.list() })
+        case '/api/projects': {
+          const path = createProject(meetings.home, payload.name)
+          meetings.onChange()
+          return json({ path })
+        }
         case '/api/mapping':
         case '/api/network': {
           const legacy = url === '/api/mapping'
@@ -179,7 +260,8 @@ const server = createServer(async (req, res) => {
         case '/api/import': {
           if (req.headers['x-roundtable-import'] !== 'codex-v1') return json({ error: '缺少导入标识。' }, 403)
           const result = meetings.importDraft(payload)
-          const notified = !result.confirmed && [...subscribers.values()].some((s) => s.follow)
+          const notified =
+            !result.confirmed && [...subscribers.values()].some((s) => s.store === meetings && s.follow)
           return json({ ...result, notified })
         }
         case '/api/brief':
@@ -236,6 +318,15 @@ const server = createServer(async (req, res) => {
               payload.depth,
             ),
           })
+        case '/api/output':
+          meetings.saveOutput(id, message)
+          break
+        case '/api/output/remove':
+          meetings.removeOutput(id, message, payload.savedAt)
+          break
+        case '/api/adopt':
+          meetings.adopt(id, message)
+          break
         case '/api/stop':
           meetings.stop(id, message)
           break
@@ -293,17 +384,10 @@ await listen(network.bind, port)
 const bound = server.address()
 if (!bound || typeof bound === 'string') throw Error('没有可用的本地端口')
 const boundPort = bound.port
-const meetings = new Meetings(data, runClient)
-meetings.onChange = (importedId) => {
-  for (const [sub, { follow }] of subscribers) {
-    const event = follow && importedId ? 'imported:' + importedId : 'changed'
-    sub.write('data: ' + event + '\n\n')
-  }
-}
 console.log('Roundtable  http://127.0.0.1:' + boundPort)
 for (const signal of ['SIGINT', 'SIGTERM'] as const)
   process.once(signal, () => {
     server.close()
     for (const sub of subscribers.keys()) sub.end()
-    meetings?.shutdown()
+    for (const store of stores.values()) store.shutdown()
   })

@@ -8,7 +8,14 @@ import { Meetings } from '../server/meetings.ts'
 import { validateIntegrator } from '../server/agents.ts'
 import { verdict } from '../server/consensus.ts'
 import { type Request, type Reply } from '../server/clients.ts'
-import { defaultAgents, defaultPermissions, type Agent, type Stance } from '../src/types.ts'
+import {
+  consensusFilename,
+  defaultAgents,
+  defaultPermissions,
+  outputTime,
+  type Agent,
+  type Stance,
+} from '../src/types.ts'
 import { targetBusy } from '../src/identity.ts'
 
 const extra: Agent = { id: 'agent-11111111-1111-4111-8111-111111111111', harness: 'codex', model: 'gpt-a' }
@@ -92,6 +99,96 @@ test('四阶段保持独立，整合人会话及权限隔离，最终报告进�
   db.shutdown()
 })
 
+async function quickReport(t: TestContext) {
+  const fixture = setup(t)
+  const { store, id, latest, answer } = fixture
+  store.send(id, '选方案', 'consensus', undefined, undefined, undefined, false, undefined, 'quick')
+  assert.throws(() => store.adopt(id, latest().id), /可采纳/)
+  answer(0, '甲')
+  answer(1, '乙')
+  await tick()
+  answer(2, '候选方案')
+  await tick()
+  for (const i of [3, 4]) answer(i, '{"stance":"同意","reason":"可行"}')
+  await tick()
+  return { ...fixture, report: latest() }
+}
+
+test('采纳仅保存本场报告一次，不发言、不调用模型，重启后可手动引用', async (t) => {
+  const { store, id, jobs, open, dir, report } = await quickReport(t)
+  assert.throws(() => store.adopt(id, report.round), /可采纳/)
+  assert.throws(() => store.adopt(store.create('另一场', dir), report.id), /可采纳/)
+  store.adopt(id, report.id)
+  const saved = store.view(id)
+  store.adopt(id, report.id)
+  assert.equal(store.view(id).updated, saved.updated)
+  const db = open()
+  const { messages } = db.view(id)
+  assert.equal(messages.length, 2)
+  assert.ok(messages[1].consensus?.adoptedAt)
+  assert.equal(messages[1].text, report.text)
+  db.send(id, '补充说明', 'note', report.id)
+  assert.equal(db.view(id).messages.at(-1)?.quote, report.id)
+  assert.equal(jobs.length, 5)
+})
+
+test('保存报告不等于采纳，随后采纳仍只有一份产出物', async (t) => {
+  const { store, id, report, open } = await quickReport(t)
+  store.saveOutput(id, report.id)
+  const db = open()
+  const [saved] = db.view(id).messages.filter(outputTime)
+  assert.ok(saved.savedAt)
+  assert.equal(saved.consensus?.adoptedAt, undefined)
+  db.adopt(id, report.id)
+  const updated = db.view(id).updated
+  db.saveOutput(id, report.id)
+  assert.equal(db.view(id).updated, updated)
+  const outputs = open().view(id).messages.filter(outputTime)
+  assert.equal(outputs.length, 1)
+  assert.ok(outputs[0].consensus?.adoptedAt)
+})
+
+test('共识报告按议题和本地时间命名，过滤文件名特殊字符并限制长度', () => {
+  const time = new Date(2026, 2, 4, 9, 5).getTime()
+  assert.equal(
+    consensusFilename('  试点 A/B:\n如何分工？', time),
+    '共识报告-试点 A B 如何分工-2026-03-04_0905.md',
+  )
+  assert.equal(consensusFilename('<>:"/\\|?*...', time), '共识报告-2026-03-04_0905.md')
+  assert.ok(Buffer.byteLength(consensusFilename('🚀'.repeat(200), time)) < 240)
+})
+
+test('删除已采纳报告后保留原文、引用和采纳状态，重启后仍可重新保存', async (t) => {
+  const { store, id, open, report, jobs } = await quickReport(t)
+  store.adopt(id, report.id)
+  store.send(id, '按这个执行', 'note', report.id)
+  const adoptedAt = outputTime(report)
+  store.removeOutput(id, report.id, adoptedAt)
+  const db = open()
+  const { messages } = db.view(id)
+  assert.equal(messages.length, 3)
+  assert.equal(messages[1].text, report.text)
+  assert.equal(messages[1].consensus?.adoptedAt, adoptedAt)
+  assert.equal(messages[2].quote, report.id)
+  assert.equal(messages.filter(outputTime).length, 0)
+  db.saveOutput(id, report.id)
+  assert.throws(() => db.removeOutput(id, report.id, adoptedAt), /已变更/)
+  assert.equal(open().view(id).messages.filter(outputTime).length, 1)
+  assert.equal(jobs.length, 5)
+})
+
+test('旧版采纳记录按首次采纳时间归入产出物，保留原发言', async (t) => {
+  const { store, id, open, report } = await quickReport(t)
+  const note = store.send(id, '采纳这份共识报告中的候选方案。', 'note', report.id)
+  const db = open()
+  const { messages } = db.view(id)
+  assert.equal(messages.length, 3)
+  assert.equal(messages[2].id, note)
+  assert.equal(messages[1].consensus?.adoptedAt, messages[2].time)
+  db.removeOutput(id, report.id, messages[2].time)
+  assert.equal(open().view(id).messages.filter(outputTime).length, 0)
+})
+
 test('三人可选两人，空闲席位仍能点名；停止仅终止本次共识，不接受迟到回复', async (t) => {
   const { store, id, jobs, latest, answer } = setup(t, true)
   const discuss = (ids: unknown) =>
@@ -142,6 +239,7 @@ test('三人中一人失败仍保留其余讨论，错误、无效表态不能�
   await tick()
   assert.equal(jobs.length, 8)
   assert.equal(latest().consensus?.outcome, '结论不完整')
+  assert.throws(() => store.adopt(id, latest().id), /可采纳/)
   assert.match(latest().consensus!.stages[0][0].text, /额度耗尽/)
   assert.equal(latest().consensus!.stages[3][0].state, 'error')
   assert.equal(store.view(id).busy, false)

@@ -4,6 +4,20 @@ export const maxAgents = 3
 export type AgentId = Member | `agent-${string}`
 export type Permissions = { write: boolean; shell: boolean; web: boolean; obsidian: 'off' | 'read' | 'write' }
 export const defaultPermissions: Permissions = { write: true, shell: true, web: true, obsidian: 'write' }
+export type Account = {
+  name: string
+  owner: boolean
+  enabled: boolean
+  local: boolean
+  home?: string
+  members?: string[]
+}
+export function accountAgent(agent: Agent): Agent {
+  return {
+    ...agent,
+    permissions: { ...(agent.permissions ?? defaultPermissions), shell: false, obsidian: 'off' },
+  }
+}
 export function samePermissions(a: Permissions = defaultPermissions, b: Permissions = defaultPermissions) {
   return a.write === b.write && a.shell === b.shell && a.web === b.web && a.obsidian === b.obsidian
 }
@@ -36,6 +50,7 @@ export type Contribution = {
   stance?: Stance
 }
 export type Consensus = {
+  adoptedAt?: number
   depth: ConsensusDepth
   started: number
   participants: AgentId[]
@@ -57,6 +72,8 @@ export const attachmentLimit = 32
 export const uploadLimit = 1024 * 1024 * 1024
 export type Attachment = { name: string; path: string; size: number; source: 'upload' | 'local' }
 export type Message = {
+  // 旧版只记录采纳时间。显式的 0 表示已移出产出物，仍保留采纳记录。
+  savedAt?: number
   attachments?: Attachment[]
   id: string
   from: Member | 'host' | 'consensus'
@@ -74,6 +91,33 @@ export type Message = {
   requestedModel?: string
   requestedEffort?: string
   reportedModel?: ModelReport
+}
+export function outputTime(message: Message) {
+  if (message.savedAt === 0) return 0
+  return Math.max(message.savedAt ?? 0, message.consensus?.adoptedAt ?? 0)
+}
+export function consensusFilename(question: string, time: number) {
+  const date = new Date(time)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  const day = [date.getFullYear(), pad(date.getMonth() + 1), pad(date.getDate())].join('-')
+  const stamp = day + '_' + pad(date.getHours()) + pad(date.getMinutes())
+  const clean = question
+    .normalize('NFC')
+    .replace(/[<>:"/\\|?*\p{Cc}\p{Bidi_Control}\s]+/gu, ' ')
+    .trim()
+  const title = Array.from(clean)
+    .slice(0, 48)
+    .join('')
+    .replace(/[ .。？！!]+$/u, '')
+  return ['共识报告', title, stamp].filter(Boolean).join('-') + '.md'
+}
+export function canAdopt(message: Message): message is Message & { consensus: Consensus } {
+  return (
+    message.from === 'consensus' &&
+    message.state === 'done' &&
+    !!message.consensus &&
+    ['完全共识', '基本共识', '有条件共识'].includes(message.consensus.outcome ?? '')
+  )
 }
 export type RoomInfo = {
   id: string

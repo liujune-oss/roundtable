@@ -18,7 +18,15 @@ function size(bytes: number) {
   return (bytes / 1024 / 1024).toFixed(1) + ' MB'
 }
 
-export function PathForm({ add, close }: { add: (files: string[]) => boolean; close: () => void }) {
+export function PathForm({
+  add,
+  close,
+  limited,
+}: {
+  limited: boolean
+  add: (files: string[]) => boolean
+  close: () => void
+}) {
   const [paths, setPaths] = useState('')
   const list = paths
     .split(/\r?\n/)
@@ -37,13 +45,20 @@ export function PathForm({ add, close }: { add: (files: string[]) => boolean; cl
         <textarea
           autoFocus
           rows={4}
-          placeholder={'每行一个文件，例如\n~/Documents/项目说明.pdf\ndocs/需求.md'}
+          placeholder={
+            limited
+              ? '每行一个项目相对路径，例如 docs/需求.md'
+              : '每行一个文件，例如\n~/Documents/项目说明.pdf\ndocs/需求.md'
+          }
           value={paths}
           onChange={(e) => setPaths(e.target.value)}
         />
       </label>
       <p>
-        路径指运行圆桌的 Mac 上的文件，支持绝对路径、~/ 和项目相对路径。其他设备上的文件请用「上传文件」。
+        {limited
+          ? '只能引用自己账号目录内的文件，建议填写项目相对路径。'
+          : '支持主机绝对路径、~/ 和项目相对路径。'}
+        其他设备上的文件请用「上传文件」。
       </p>
       <footer>
         <button type="button" className="outline" onClick={close}>
