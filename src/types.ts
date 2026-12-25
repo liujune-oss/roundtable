@@ -132,3 +132,9 @@ export function formatBrief(brief: Brief) {
     .map((k) => '### ' + briefFields[k] + '\n\n' + brief.sections[k])
     .join('\n\n')
 }
+
+export type NetworkConfig = {
+  mode: 'local' | 'all' | 'allowlist'
+  allowlist: string
+  mappedHost: string
+}

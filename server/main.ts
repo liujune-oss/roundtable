@@ -1,6 +1,8 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import { isIPv4 } from 'node:net'
-import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { once } from 'node:events'
+import { isDeepStrictEqual } from 'node:util'
+import { networkPolicy, readNetwork } from './network.ts'
+import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync, rmSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
 import { basename, extname, join, resolve } from 'node:path'
@@ -31,17 +33,18 @@ async function initialModels(input?: ModelChoices) {
 const port = Number(process.env.PORT ?? 4317)
 const root = resolve(import.meta.dirname, '..')
 const data = process.env.ROUNDTABLE_DATA ?? join(homedir(), 'Library/Application Support/Roundtable/meetings')
-// Port forwarding preserves the router's Host header. Accept only the configured endpoint.
-const mapping = join(data, 'mapped-host.txt')
-function validMapping(value: unknown): value is string {
-  if (typeof value !== 'string') return false
-  const [ip, port, extra] = value.split(':')
-  return extra === undefined && isIPv4(ip) && /^[1-9]\d{0,4}$/.test(port) && Number(port) <= 65535
+let network = readNetwork(data)
+let updatingNetwork = false
+const subscribers = new Map<
+  ServerResponse,
+  { follow: boolean; viaMapping: boolean; address?: string; endpoint: string }
+>()
+function allowed(address: string | undefined, viaMapping: boolean, endpoint: string) {
+  return (
+    network.allows(address) &&
+    (!viaMapping || (network.config.mode !== 'local' && endpoint === network.config.mappedHost))
+  )
 }
-const savedHost = existsSync(mapping) ? readFileSync(mapping, 'utf8').trim() : ''
-let mappedHost = validMapping(savedHost) ? savedHost : ''
-const subscribers = new Map<ServerResponse, { follow: boolean; viaMapping: boolean }>()
-let meetings: Meetings
 
 function projects() {
   const dir = process.env.ROUNDTABLE_PROJECTS ?? join(homedir(), 'project')
@@ -80,11 +83,11 @@ const mime: Record<string, string> = {
 }
 const server = createServer(async (req, res) => {
   const url = req.url || '/'
-  const { localAddress, localPort } = req.socket
+  const { localAddress, localPort, remoteAddress } = req.socket
   const host = req.headers.host
   const localName = localAddress === '127.0.0.1' && host === 'localhost:' + localPort
   const viaMapping = !localName && host !== localAddress + ':' + localPort
-  const endpoint = host?.includes(':') ? host : host + ':80'
+  const endpoint = host && !host.includes(':') ? host + ':80' : host || ''
   const origin = 'http://' + host
   res.setHeader('Cache-Control', 'no-store')
   res.setHeader('X-Content-Type-Options', 'nosniff')
@@ -95,7 +98,8 @@ const server = createServer(async (req, res) => {
   res.setHeader('Cross-Origin-Resource-Policy', 'same-origin')
   const landing = req.method === 'GET' && url === '/'
   if (
-    (viaMapping && endpoint !== mappedHost) ||
+    !host ||
+    !allowed(remoteAddress, viaMapping, endpoint) ||
     (!landing && req.headers.origin && req.headers.origin !== origin) ||
     (req.method !== 'GET' && req.headers.origin !== origin) ||
     (!landing &&
@@ -112,7 +116,15 @@ const server = createServer(async (req, res) => {
     if (req.method === 'GET') {
       if (url === '/api/import-info') return json({ protocol: 'roundtable-brief-v1' })
       if (url === '/api/state')
-        return json({ rooms: meetings.list(), projects: projects(), mappedHost, viaMapping })
+        return json({
+          rooms: meetings.list(),
+          projects: projects(),
+          mappedHost: network.config.mappedHost,
+          network: network.config,
+          viaMapping,
+          clientAddress: remoteAddress,
+          localPort,
+        })
       if (url === '/api/models' || url === '/api/models?refresh=1')
         return json(await catalog(url.endsWith('?refresh=1')))
       if (url === '/api/quotas' || url === '/api/quotas?refresh=1')
@@ -122,7 +134,12 @@ const server = createServer(async (req, res) => {
         // End the socket with the stream so reconnects cannot reattach to a retired server.
         res.writeHead(200, { 'Content-Type': 'text/event-stream', Connection: 'close' })
         res.write('data: connected\n\n')
-        subscribers.set(res, { follow: url.endsWith('?follow=1'), viaMapping })
+        subscribers.set(res, {
+          follow: url.endsWith('?follow=1'),
+          viaMapping,
+          address: remoteAddress,
+          endpoint,
+        })
         res.on('close', () => subscribers.delete(res))
         return
       }
@@ -137,23 +154,27 @@ const server = createServer(async (req, res) => {
       const upload = url.match(/^\/api\/rooms\/([0-9a-f-]{36})\/attachments$/)
       if (upload) return json({ round: await meetings.attach(upload[1], req) })
       const payload = await body(req)
+      if (!allowed(remoteAddress, viaMapping, endpoint)) {
+        res.writeHead(403).end()
+        return
+      }
       const { id, title, project, text, target, quote, message, member, model, models } = payload
       switch (url) {
-        case '/api/mapping': {
-          const next = payload.mappedHost
-          if (payload.previous !== mappedHost) throw new InputError('映射地址已变更，请重新打开网络设置。')
-          if (next !== '' && !validMapping(next))
-            throw new InputError('请输入有效的 IPv4 地址和 1 至 65535 的端口。')
-          if (next === mappedHost) break
-          const tmp = mapping + '.' + randomUUID()
-          writeFileSync(tmp, next + '\n', { mode: 0o600, flag: 'wx', flush: true })
-          renameSync(tmp, mapping)
-          mappedHost = next
-          for (const [sub, connection] of subscribers) {
-            if (connection.viaMapping) sub.end()
-            else sub.write('data: changed\n\n')
-          }
-          break
+        case '/api/mapping':
+        case '/api/network': {
+          const legacy = url === '/api/mapping'
+          const previous = legacy ? network.config.mappedHost : network.config
+          if (updatingNetwork || !isDeepStrictEqual(previous, payload.previous))
+            throw new InputError('网络设置已变更，请重新打开网络设置。')
+          const next = networkPolicy(
+            legacy ? { ...network.config, mappedHost: payload.mappedHost } : payload.network,
+          )
+          if (!isDeepStrictEqual(network.config, next.config)) await applyNetwork(next)
+          return json({
+            ok: true,
+            network: network.config,
+            disconnected: !allowed(remoteAddress, viaMapping, endpoint),
+          })
         }
         case '/api/import': {
           if (req.headers['x-roundtable-import'] !== 'codex-v1') return json({ error: '缺少导入标识。' }, 403)
@@ -189,7 +210,9 @@ const server = createServer(async (req, res) => {
         case '/api/send':
           if ('attachments' in payload || 'files' in payload)
             throw new InputError('请使用附件入口以仅发言模式发送。')
-          return json({ round: meetings.send(id, text, target, quote, payload.updated, undefined, payload.review) })
+          return json({
+            round: meetings.send(id, text, target, quote, payload.updated, undefined, payload.review),
+          })
         case '/api/stop':
           meetings.stop(id, message)
           break
@@ -206,22 +229,55 @@ const server = createServer(async (req, res) => {
   }
 })
 
-server.on('error', (err) => {
-  console.error(err.message)
-  process.exitCode = 1
-})
-server.listen(port, process.platform === 'win32' ? '127.0.0.1' : '0.0.0.0', () => {
-  const bound = server.address()
-  if (!bound || typeof bound === 'string') throw Error('没有可用的本地端口')
-  meetings = new Meetings(data, runClient)
-  meetings.onChange = (importedId) => {
-    for (const [sub, { follow }] of subscribers) {
-      const event = follow && importedId ? 'imported:' + importedId : 'changed'
-      sub.write('data: ' + event + '\n\n')
+async function listen(bind: string, requestedPort: number) {
+  server.listen(requestedPort, bind)
+  await once(server, 'listening')
+}
+
+async function applyNetwork(next: typeof network) {
+  const file = join(data, 'network.json')
+  const tmp = file + '.' + randomUUID()
+  let listenerClosed = false
+  updatingNetwork = true
+  try {
+    writeFileSync(tmp, JSON.stringify(next.config) + '\n', { mode: 0o600, flag: 'wx', flush: true })
+    if (next.bind !== network.bind) {
+      // Keep the original port and meeting state, including running CLI sessions.
+      server.close()
+      listenerClosed = true
+      await listen(next.bind, boundPort)
     }
+    renameSync(tmp, file)
+    network = next
+  } catch (error) {
+    if (listenerClosed) {
+      if (server.listening) server.close()
+      await listen(network.bind, boundPort)
+    }
+    rmSync(tmp, { force: true })
+    console.error('网络设置未保存', (error as NodeJS.ErrnoException).code)
+    throw new InputError('网络设置未保存，请检查端口占用和数据目录权限。')
+  } finally {
+    updatingNetwork = false
   }
-  console.log('Roundtable  http://127.0.0.1:' + bound.port)
-})
+  for (const [sub, connection] of subscribers) {
+    if (!allowed(connection.address, connection.viaMapping, connection.endpoint)) sub.end()
+    else sub.write('data: changed\n\n')
+  }
+}
+
+await listen(network.bind, port)
+const bound = server.address()
+if (!bound || typeof bound === 'string') throw Error('没有可用的本地端口')
+const boundPort = bound.port
+const meetings = new Meetings(data, runClient)
+meetings.onChange = (importedId) => {
+  for (const [sub, { follow }] of subscribers) {
+    const event = follow && importedId ? 'imported:' + importedId : 'changed'
+    sub.write('data: ' + event + '\n\n')
+  }
+}
+console.log('Roundtable  http://127.0.0.1:' + boundPort)
 for (const signal of ['SIGINT', 'SIGTERM'] as const)
   process.once(signal, () => {
     server.close()

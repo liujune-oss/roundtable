@@ -41,6 +41,7 @@ import {
   formatBrief,
   type Brief,
   type ModelCatalog,
+  type NetworkConfig,
   type Quotas,
   type Health,
   type Message,
@@ -67,8 +68,22 @@ import { roomUpdate } from './roomEvents'
 import { PathForm, PendingFiles, quotePreview, shortName, type PendingFile } from './attachments'
 type Modal =
   'path' | 'addAgent' | 'new' | 'edit' | 'help' | 'network' | 'delete' | 'members' | 'search' | null
-type State = { rooms: RoomInfo[]; projects: string[]; mappedHost: string; viaMapping: boolean }
-type Draft = { text: string; target: Target; quote?: Message; review?: boolean; files?: PendingFile[]; fileError?: string }
+type State = {
+  rooms: RoomInfo[]
+  projects: string[]
+  network: NetworkConfig
+  viaMapping: boolean
+  clientAddress: string
+  localPort: number
+}
+type Draft = {
+  text: string
+  target: Target
+  quote?: Message
+  review?: boolean
+  files?: PendingFile[]
+  fileError?: string
+}
 const initial: Draft = { text: '', target: 'everyone' }
 const linkedId = () => location.hash.match(/^#\/meeting\/([0-9a-f-]{36})$/)?.[1]
 const folder = (path: string) => path.split('/').at(-1)
@@ -97,25 +112,35 @@ function NetworkSettings({
 }: {
   state: State
   close: () => void
-  saved: (host: string) => void
+  saved: (network: NetworkConfig) => void
 }) {
-  const [previous] = useState(state.mappedHost)
-  const [enabled, setEnabled] = useState(!!previous)
-  const [ip, setIP] = useState(previous.split(':')[0])
-  const [port, setPort] = useState(previous.split(':')[1] || location.port || '80')
+  const [previous] = useState(state.network)
+  const [mode, setMode] = useState(previous.mode)
+  const [allowlist, setAllowlist] = useState(previous.allowlist)
+  const [enabled, setEnabled] = useState(!!previous.mappedHost)
+  const [ip, setIP] = useState(previous.mappedHost.split(':')[0])
+  const [port, setPort] = useState(previous.mappedHost.split(':')[1] || String(state.localPort))
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [disconnected, setDisconnected] = useState(false)
-  const next = enabled ? ip.trim() + ':' + port : ''
+  const local = mode === 'local'
+  const mappedHost = local ? previous.mappedHost : enabled ? ip.trim() + ':' + port : ''
+  const list = mode === 'allowlist' ? allowlist.trim() : previous.allowlist
+  const changed = previous.mode !== mode || previous.allowlist !== list || previous.mappedHost !== mappedHost
+  const changingEntry = state.viaMapping && previous.mappedHost !== mappedHost
+  const remote = state.clientAddress !== '127.0.0.1'
   async function submit(e: FormEvent) {
     e.preventDefault()
-    if (saving || next === previous) return
+    if (saving || !changed) return
     setSaving(true)
     setError('')
     try {
-      await api('mapping', { mappedHost: next, previous })
-      if (state.viaMapping) setDisconnected(true)
-      else saved(next)
+      const result = await api<{ network: NetworkConfig; disconnected: boolean }>('network', {
+        network: { mode, allowlist: list, mappedHost },
+        previous,
+      })
+      if (result.disconnected) setDisconnected(true)
+      else saved(result.network)
     } catch (err) {
       setError((err as Error).message)
     } finally {
@@ -126,67 +151,124 @@ function NetworkSettings({
     <Dialog title="网络设置" close={close}>
       {disconnected ? (
         <div role="status">
-          <h4>{next ? '映射地址已更新' : '已停用映射地址'}</h4>
-          <p>
-            当前地址已失效。
-            {next ? '确认路由器已转发到圆桌后，请打开新地址。' : '请通过 Mac 本机地址或局域网地址重新访问。'}
-          </p>
-          {next && (
-            <a href={'http://' + next + '/'} target="_blank" rel="noreferrer">
-              http://{next}/
+          <h4>设置已保存，当前连接已断开</h4>
+          <p>可在运行圆桌的电脑上打开 http://127.0.0.1:{state.localPort}/ 调整访问范围。</p>
+          {changingEntry && mappedHost && (
+            <a href={'http://' + mappedHost + '/'} target="_blank" rel="noreferrer">
+              打开新地址 http://{mappedHost}/
             </a>
           )}
         </div>
       ) : (
         <form onSubmit={submit} onInput={() => setError('')}>
-          <button
-            type="button"
-            role="switch"
-            className="right-switch"
-            aria-checked={enabled}
-            disabled={saving}
-            onClick={() => {
-              setError('')
-              setEnabled(!enabled)
-            }}
-          >
-            允许通过映射地址访问
-            <span />
-          </button>
-          <p>填写路由器对外提供的地址和端口。保存后立即对所有会议生效，路由器的端口转发需单独设置。</p>
-          <div className="mapping-fields">
-            <label>
-              路由器 IPv4 地址
-              <input
-                required
-                disabled={!enabled || saving}
-                value={ip}
-                onChange={(e) => setIP(e.target.value)}
-                placeholder="例如 192.168.1.1"
-              />
-            </label>
-            <label>
-              映射端口
-              <input
-                required
-                disabled={!enabled || saving}
-                value={port}
-                onChange={(e) => setPort(e.target.value)}
-                inputMode="numeric"
-                pattern="[1-9][0-9]{0,4}"
-              />
-            </label>
-          </div>
-          <p className="mapping-url">
-            {!enabled
-              ? '仅保留本机和网卡地址访问'
-              : ip.trim() && port
-                ? '访问地址　http://' + next + '/'
-                : '请填写完整的映射地址'}
-          </p>
-          <p>圆桌免登录，能连接的设备均有主持人权限。请只向可信网络开放。</p>
-          {state.viaMapping && next !== previous && (
-            <p className="failure">你正在通过映射地址访问。保存后当前页面会断开，请先保留未发送的内容。</p>
+          <fieldset className="network-scope" disabled={saving}>
+            <legend>访问范围</legend>
+            <div>
+              {(
+                [
+                  ['local', '仅本机'],
+                  ['all', '全部网卡'],
+                  ['allowlist', '指定 IP 或网段'],
+                ] as const
+              ).map(([value, name]) => (
+                <button
+                  key={value}
+                  type="button"
+                  aria-pressed={mode === value}
+                  onClick={() => {
+                    setMode(value)
+                    setError('')
+                  }}
+                >
+                  {name}
+                </button>
+              ))}
+            </div>
+          </fieldset>
+          {local ? (
+            <p className="mapping-url">
+              仅限服务所在电脑访问
+              <br />
+              http://127.0.0.1:{state.localPort}/
+            </p>
+          ) : (
+            <>
+              {mode === 'allowlist' ? (
+                <>
+                  <label>
+                    允许访问的来源
+                    <textarea
+                      className="network-list"
+                      required
+                      maxLength={4096}
+                      rows={3}
+                      disabled={saving}
+                      value={allowlist}
+                      onChange={(e) => setAllowlist(e.target.value)}
+                      placeholder={'192.0.2.15\n192.0.2.0/24'}
+                    />
+                  </label>
+                  <p>每行填写一个 IPv4 地址或 CIDR 网段，也可用逗号分隔。始终允许本机通过 127.0.0.1 访问。</p>
+                </>
+              ) : (
+                <p>所有能连接到端口 {state.localPort} 的设备均可访问，包括局域网和 VPN。</p>
+              )}
+              <p>
+                当前连接来源　<strong>{state.clientAddress}</strong>
+              </p>
+              <div className="network-mapping">
+                <button
+                  type="button"
+                  role="switch"
+                  className="right-switch"
+                  aria-checked={enabled}
+                  disabled={saving}
+                  onClick={() => {
+                    setError('')
+                    setEnabled(!enabled)
+                  }}
+                >
+                  允许通过映射地址访问
+                  <span />
+                </button>
+                {enabled && (
+                  <>
+                    <p>填写路由器对外提供的地址和端口。端口转发需在路由器上单独设置。</p>
+                    <div className="mapping-fields">
+                      <label>
+                        路由器 IPv4 地址
+                        <input
+                          required
+                          disabled={!enabled || saving}
+                          value={ip}
+                          onChange={(e) => setIP(e.target.value)}
+                          placeholder="例如 192.168.1.1"
+                        />
+                      </label>
+                      <label>
+                        映射端口
+                        <input
+                          required
+                          disabled={!enabled || saving}
+                          value={port}
+                          onChange={(e) => setPort(e.target.value)}
+                          inputMode="numeric"
+                          pattern="[1-9][0-9]{0,4}"
+                        />
+                      </label>
+                    </div>
+                    <p className="mapping-url">
+                      {ip.trim() && port ? '映射地址　http://' + mappedHost + '/' : '请填写完整的映射地址'}
+                    </p>
+                  </>
+                )}
+              </div>
+              <p>圆桌免登录，能访问的设备均有主持人权限。请只向可信网络开放。</p>
+            </>
+          )}
+          {local && previous.mappedHost && <p>原映射地址已保留，仅本机模式下不生效。</p>}
+          {changed && (changingEntry || (remote && mode !== 'all')) && (
+            <p className="failure">保存后当前连接可能断开，请先保留未发送的内容。</p>
           )}
           {error && (
             <p className="failure" role="alert">
@@ -197,7 +279,7 @@ function NetworkSettings({
             <button type="button" className="outline" onClick={close}>
               取消
             </button>
-            <button className="primary" disabled={saving || next === previous}>
+            <button className="primary" disabled={saving || !changed}>
               保存设置
             </button>
           </footer>
@@ -277,7 +359,14 @@ function ThemeSwitch() {
 }
 
 function App() {
-  const [state, setState] = useState<State>({ rooms: [], projects: [], mappedHost: '', viaMapping: false })
+  const [state, setState] = useState<State>({
+    rooms: [],
+    projects: [],
+    network: { mode: 'local', allowlist: '', mappedHost: '' },
+    viaMapping: false,
+    clientAddress: '',
+    localPort: 0,
+  })
   const [room, setRoom] = useState<Room>()
   const [health, setHealth] = useState<Health>({ codex: 'unknown', antigravity: 'unknown' })
   const [catalog, setCatalog] = useState<ModelCatalog>({ codex: [], antigravity: [] })
@@ -1358,10 +1447,10 @@ function App() {
         <NetworkSettings
           state={state}
           close={() => show(null)}
-          saved={(mappedHost) => {
-            setState((current) => ({ ...current, mappedHost }))
+          saved={(network) => {
+            setState((current) => ({ ...current, network }))
             show(null)
-            setToast(mappedHost ? '映射地址已更新' : '已停用映射地址')
+            setToast('网络设置已生效')
           }}
         />
       )}
@@ -1374,8 +1463,7 @@ function App() {
             搜索项目内容，也可联网搜索。普通讨论无需改文件。禁止删除是对成员的指令，客户端写权限仍可能允许删除。重要改动前请保留备份。
           </p>
           <p>
-            圆桌监听所有 IPv4
-            网卡，无需访问码。能连接到此端口的设备都有主持人权限，包括要求成员查阅和修改笔记。请只在可信网络使用。
+            在左下角「网络设置」选择访问范围。圆桌无需访问码，能访问的设备都有主持人权限，包括要求成员查阅和修改笔记。请只在可信网络使用。
           </p>
           <h4>02　控制发言</h4>
           <p>

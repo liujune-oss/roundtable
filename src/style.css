@@ -17,7 +17,7 @@
   --tint: #eceafd;
   --wide: 840px;
 }
-:root[data-theme="dark"] {
+:root[data-theme='dark'] {
   color-scheme: dark;
   --canvas: #15171f;
   --panel: #222530;
@@ -943,7 +943,8 @@ h4 {
   font-size: 13px;
   font-weight: 500;
 }
-.modal input {
+.modal input,
+.modal .network-list {
   display: block;
   font-weight: 400;
   border: 1px solid var(--outline, #dcdeea);
@@ -953,13 +954,47 @@ h4 {
   width: 100%;
   min-width: 0;
 }
-.modal input:focus-visible {
+.modal input:focus-visible,
+.modal .network-list:focus-visible {
   outline: 0;
   border-color: #8a7bf3;
   box-shadow: 0 0 0 3px #7461ef12;
 }
 .modal input:disabled {
   color: var(--sub);
+}
+.network-scope {
+  margin: 0 0 10px;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 550;
+}
+.network-scope > div {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.55fr;
+  background: var(--inset, #f2f3f9);
+  border-radius: 11px;
+  padding: 4px;
+  margin-top: 8px;
+}
+.network-scope button {
+  padding: 8px 0;
+  color: var(--body, #515769);
+}
+.network-scope button[aria-pressed='true'] {
+  color: var(--indigo);
+  background: var(--panel);
+  box-shadow: 0 1px 4px #16164320;
+}
+.network-list {
+  margin-bottom: 6px;
+}
+.network-mapping {
+  border-top: 1px solid var(--line);
+  margin: 12px 0 6px;
+  padding-top: 8px;
 }
 .mapping-fields {
   display: grid;

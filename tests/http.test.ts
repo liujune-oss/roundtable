@@ -34,12 +34,21 @@ test('本机 API 拒绝跨站、无来源写入和错误输入，允许同源记
       body: JSON.stringify(body),
     })
   const info = { title: '本地测试', project: base }
+  const network = async () => (await (await fetch(origin + '/api/state')).json()).network
+  const change = async (mode: string, allowlist = '', previous?: object) => {
+    const current = previous ?? (await network())
+    return post('network', { previous: current, network: { ...current, mode, allowlist } })
+  }
+  const initial = await network()
+  assert.equal(initial.mode, process.platform === 'win32' ? 'local' : 'all')
+  if (initial.mode === 'local') assert.equal((await change('all')).status, 200)
   const viaRouter = (host: string, source?: string) =>
     new Promise<number | undefined>((resolve, reject) => {
       const headers = { Host: host, 'Content-Type': 'application/json', ...(source && { Origin: source }) }
       request(
         origin + (source ? '/api/create' : '/api/state'),
-        { method: source ? 'POST' : 'GET', headers },
+        // A listener change closes idle sockets. Probe the new listener with a fresh connection.
+        { method: source ? 'POST' : 'GET', headers, agent: false },
         (res) => {
           res.resume()
           resolve(res.statusCode)
@@ -55,6 +64,19 @@ test('本机 API 拒绝跨站、无来源写入和错误输入，允许同源记
   assert.equal(await viaRouter(mapped, 'http://' + mapped), 200)
   assert.equal(await viaRouter(mapped, origin), 403)
   assert.equal(await viaRouter(mapped, 'https://example.org'), 403)
+  // A failed rename after switching listeners must leave the original endpoint usable.
+  const networkFile = join(base, 'rooms', 'network.json')
+  if (initial.mode === 'all') {
+    mkdirSync(networkFile)
+    assert.equal((await change('local')).status, 400)
+    rmSync(networkFile, { recursive: true })
+    assert.deepEqual(await network(), initial)
+    assert.equal(await viaRouter(mapped), 200)
+  }
+  assert.equal((await change('local')).status, 200)
+  assert.equal(await viaRouter(mapped), 403)
+  assert.equal((await change('all')).status, 200)
+  assert.equal(await viaRouter(mapped), 200)
   const mappingFile = join(base, 'rooms', 'mapped-host.txt')
   const mappingState = async () => (await (await fetch(origin + '/api/state')).json()).mappedHost
   assert.equal(await mappingState(), mapped)
@@ -78,7 +100,8 @@ test('本机 API 拒绝跨站、无来源写入和错误输入，允许同源记
   assert.equal(await update(mapped, next), 200)
   await closed
   assert.equal(await mappingState(), next)
-  assert.equal(readFileSync(mappingFile, 'utf8').trim(), next)
+  const savedNetwork = () => JSON.parse(readFileSync(networkFile, 'utf8'))
+  assert.equal(savedNetwork().mappedHost, next)
   assert.equal(await viaRouter(mapped), 403)
   assert.equal(await viaRouter(next), 200)
   assert.equal(await update(mapped, ''), 400)
@@ -87,14 +110,11 @@ test('本机 API 拒绝跨站、无来源写入和错误输入，允许同源记
   assert.equal(await update('192.0.2.20:80', ''), 200)
   assert.equal(await viaRouter('192.0.2.20'), 403)
   assert.equal(await mappingState(), '')
-  assert.equal(readFileSync(mappingFile, 'utf8').trim(), '')
+  assert.equal(savedNetwork().mappedHost, '')
   const nic = Object.values(networkInterfaces())
     .flat()
     .find((n) => n?.family === 'IPv4' && !n.internal)
-  if (nic && process.platform === 'win32') {
-    const lan = origin.replace('127.0.0.1', nic.address)
-    await assert.rejects(fetch(lan + '/api/state'), (err: any) => err.cause?.code === 'ECONNREFUSED')
-  } else if (nic) {
+  if (nic) {
     const lan = origin.replace('127.0.0.1', nic.address)
     const response = await fetch(lan + '/api/create', {
       method: 'POST',
@@ -105,6 +125,29 @@ test('本机 API 拒绝跨站、无来源写入和错误输入，允许同源记
     const { id } = await response.json()
     assert.equal((await fetch(origin + '/api/rooms/' + id)).status, 200)
     assert.equal((await fetch(lan + '/api/state', { headers: { origin } })).status, 403)
+    const events = await once(get(lan + '/api/events'), 'response')
+    const ended = once(events[0].resume(), 'end')
+    const before = await network()
+    const rule = nic.address === '192.0.2.11' ? '192.0.2.12' : '192.0.2.11'
+    assert.equal((await change('allowlist', rule)).status, 200)
+    await ended
+    assert.equal(
+      (await fetch(lan + '/api/state', { headers: { 'X-Forwarded-For': '127.0.0.1' } })).status,
+      403,
+    )
+    assert.equal((await fetch(lan + '/')).status, 403)
+    assert.equal((await change('all', '', before)).status, 400)
+    assert.equal((await change('allowlist', 'invalid')).status, 400)
+    assert.equal(savedNetwork().allowlist, rule)
+    assert.equal((await change('allowlist', nic.address + '/32')).status, 200)
+    assert.equal((await fetch(lan + '/api/state')).status, 200)
+    assert.equal((await change('local')).status, 200)
+    await assert.rejects(
+      fetch(lan + '/api/state', { headers: { connection: 'close' }, signal: AbortSignal.timeout(3000) }),
+    )
+    assert.equal((await fetch(origin + '/api/rooms/' + id)).status, 200)
+    assert.equal((await change('all')).status, 200)
+    assert.equal((await fetch(lan + '/api/state')).status, 200)
     assert.equal((await post('delete', { id })).status, 200)
   }
   assert.equal((await post('create', info, 'https://example.com')).status, 403)
