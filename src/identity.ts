@@ -1,4 +1,4 @@
-import { selectedModel, type Agent, type Message, type ModelCatalog, type Target } from './types.ts'
+import { selectedModel, type Agent, type Message, type ModelCatalog, type Quotas, type Target } from './types.ts'
 
 export const senderId = (m: Message) => m.agentId ?? m.from
 export function targetBusy(target: Target, pending: Message[]) {
@@ -15,6 +15,13 @@ export function quotaGroup(agent: Agent, catalog: ModelCatalog) {
   const model = agent.model || selectedModel(catalog.antigravity, '')?.id || ''
   if (/^(gemini|orchestrator)-/i.test(model)) return 'gemini'
   if (/^(claude|gpt)-/i.test(model)) return 'thirdParty'
+}
+
+export function compactQuota(agent: Agent, catalog: ModelCatalog, quotas?: Quotas) {
+  const group = quotaGroup(agent, catalog)
+  const weekly = agent.harness === 'codex'
+  const window = group && quotas?.[group]?.find((w) => w.minutes === (weekly ? 10080 : 300))
+  return { period: weekly ? '周' : '5小时', window }
 }
 
 export function agentSuffix(agent: Agent, agents: Agent[], catalog: ModelCatalog) {

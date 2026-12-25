@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useEffectEvent, useRef, useState, type FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
+import { version } from '../package.json'
 import {
   ArrowUp,
   Check,
@@ -386,6 +387,9 @@ function App() {
   const [offline, setOffline] = useState(false)
   const [loading, setLoading] = useState(true)
   const [collapsed, setCollapsed] = useState(false)
+  const [compactAgents, setCompactAgents] = useState(
+    () => localStorage.getItem('roundtable.compactAgents') === 'true',
+  )
   const [mobile, setMobile] = useState(false)
   const [editMember, setEditMember] = useState<AgentId>()
   const [modal, setModal] = useState<Modal>(null)
@@ -918,7 +922,9 @@ function App() {
       <aside>
         <div className="brand">
           <img src="/mark.svg" width="31" height="31" alt="" />
-          Roundtable
+          <span className="brand-name">
+            Roundtable <small>v{version}</small>
+          </span>
           <button
             className="icon"
             title="收起侧栏"
@@ -985,55 +991,100 @@ function App() {
             </div>
           ))}
         </div>
-        <div className="connections">
+        <div className={'connections' + (compactAgents ? ' compact' : '')}>
           <h3>
             Agent 成员 · {agents.length} / {maxAgents}
-            <section className="roster-tools">
+            <span className="roster-tools">
+              {!compactAgents && (
+                <>
+                  <button
+                    className="icon"
+                    title="刷新登录状态、模型和额度"
+                    onClick={() => {
+                      void check()
+                      void loadModels(true)
+                      void loadQuotas(true)
+                    }}
+                    disabled={checking || modelsLoading || quotaLoading}
+                  >
+                    <RefreshCw className={checking || modelsLoading || quotaLoading ? 'spin' : ''} />
+                  </button>
+                  <button className="icon" title="管理成员" onClick={() => show('members')}>
+                    <UsersRound />
+                  </button>
+                </>
+              )}
               <button
-                className="icon"
-                title="刷新登录状态、模型和额度"
+                className="icon agent-toggle"
+                aria-expanded={!compactAgents}
+                aria-controls="agent-details"
+                title={compactAgents ? '展开成员详情' : '收起成员详情'}
                 onClick={() => {
-                  void check()
-                  void loadModels(true)
-                  void loadQuotas(true)
+                  localStorage.setItem('roundtable.compactAgents', String(!compactAgents))
+                  setCompactAgents(!compactAgents)
                 }}
-                disabled={checking || modelsLoading || quotaLoading}
               >
-                <RefreshCw className={checking || modelsLoading || quotaLoading ? 'spin' : ''} />
+                <ChevronDown />
               </button>
-              <button className="icon" title="管理成员" onClick={() => show('members')}>
-                <UsersRound />
-              </button>
-            </section>
+            </span>
           </h3>
-          {agents.map((agent) => (
-            <div key={agent.id} className="client-info">
-              <div className="client-heading">
-                <ModelAvatar name={agentTitle(agent, agents, catalog)} />
-                {names[agent.harness]}
-                {agentSuffix(agent, agents, catalog)}
-                <button
-                  className="edit-rights"
-                  title={samePermissions(agent.permissions) ? '设置成员权限' : '部分权限已关闭'}
-                  aria-label={'设置 ' + agentTitle(agent, agents, catalog) + ' 的权限'}
-                  onClick={() => show('members', agent.id)}
-                >
-                  权限
-                </button>
-                <span className={'login ' + health[agent.harness]}>
-                  {checking ? '检查中' : status[agent.harness]}
-                </span>
-              </div>
-              {picker(agent)}
-              <MemberQuota agent={agent} catalog={catalog} quotas={quotas} />
+          <div className="agent-summary" inert={!compactAgents}>
+            <div>
+              {agents.map((agent) => {
+                const name = agentTitle(agent, agents, catalog)
+                const label = agentName(agent, catalog) === '默认模型'
+                  ? names[agent.harness] + ' · 默认' + agentSuffix(agent, agents, catalog)
+                  : name.replace(' (Medium)', ' (Med)')
+                return (
+                  <div className="agent-line" key={agent.id} title={names[agent.harness] + ' · ' + name}>
+                    <span
+                      className={'summary-avatar ' + (checking ? 'checking' : health[agent.harness])}
+                      role="img"
+                      aria-label={checking ? '检查中' : status[agent.harness]}
+                      title={checking ? '检查中' : status[agent.harness]}
+                    >
+                      <ModelAvatar name={label} />
+                    </span>
+                    <span className="agent-label">{label}</span>
+                    <MemberQuota agent={agent} catalog={catalog} quotas={quotas} compact />
+                  </div>
+                )
+              })}
+              {!agents.length && <button className="join" onClick={() => show('addAgent')}><Plus />添加成员</button>}
             </div>
-          ))}
-          {agents.length < maxAgents && (
-            <button className="join" onClick={() => show('addAgent')}>
-              <Plus />
-              添加成员
-            </button>
-          )}
+          </div>
+          <div className="agent-details" id="agent-details" inert={compactAgents}>
+            <div>
+              {agents.map((agent) => (
+                <div key={agent.id} className="client-info">
+                  <div className="client-heading">
+                    <ModelAvatar name={agentTitle(agent, agents, catalog)} />
+                    {names[agent.harness]}
+                    {agentSuffix(agent, agents, catalog)}
+                    <button
+                      className="edit-rights"
+                      title={samePermissions(agent.permissions) ? '设置成员权限' : '部分权限已关闭'}
+                      aria-label={'设置 ' + agentTitle(agent, agents, catalog) + ' 的权限'}
+                      onClick={() => show('members', agent.id)}
+                    >
+                      权限
+                    </button>
+                    <span className={'login ' + health[agent.harness]}>
+                      {checking ? '检查中' : status[agent.harness]}
+                    </span>
+                  </div>
+                  {picker(agent)}
+                  <MemberQuota agent={agent} catalog={catalog} quotas={quotas} />
+                </div>
+              ))}
+              {agents.length < maxAgents && (
+                <button className="join" onClick={() => show('addAgent')}>
+                  <Plus />
+                  添加成员
+                </button>
+              )}
+            </div>
+          </div>
         </div>
         <div className="sidebar-links">
           <button className="help" onClick={() => show('help')}>

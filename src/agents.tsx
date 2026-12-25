@@ -15,7 +15,7 @@ import {
   type Member,
   type ModelCatalog,
 } from './types'
-import { agentTitle, quotaGroup } from './identity'
+import { agentTitle, compactQuota, quotaGroup } from './identity'
 import './agents.css'
 
 // HTTP LAN pages lack crypto.randomUUID, but getRandomValues is available.
@@ -130,15 +130,33 @@ const groupNames = {
   thirdParty: 'Antigravity 第三方模型共享',
 }
 
+function QuotaPercent({ remaining }: { remaining: number }) {
+  const percent = remaining > 0 && remaining < 1 ? '<1%' : Math.round(remaining) + '%'
+  return <b className={remaining === 0 ? 'empty' : remaining < 10 ? 'low' : ''}>{percent}</b>
+}
+
 export function MemberQuota({
   agent,
   catalog,
   quotas,
+  compact = false,
 }: {
   agent: Agent
   catalog: ModelCatalog
   quotas?: Quotas
+  compact?: boolean
 }) {
+  if (compact) {
+    const { period, window } = compactQuota(agent, catalog, quotas)
+    const reset = window?.resetsAt ? ' · ' + resetFormat.format(window.resetsAt) + ' 恢复' : ''
+    const status = window ? '剩余' : quotas ? '额度暂不可用' : '正在查询额度'
+    return (
+      <span className="quota compact-quota" title={period + status + reset}>
+        {period}
+        {window ? <QuotaPercent remaining={window.remaining} /> : quotas ? '—' : '…'}
+      </span>
+    )
+  }
   const group = quotaGroup(agent, catalog)
   const windows = group && quotas?.[group]
   if (!group || !windows?.length)
@@ -154,12 +172,11 @@ export function MemberQuota({
               : minutes % 60 === 0
                 ? minutes / 60 + '小时'
                 : minutes + '分钟'
-        const percent = remaining > 0 && remaining < 1 ? '<1%' : Math.round(remaining) + '%'
         return (
           <div key={minutes}>
             <span>
               {period}剩余{' '}
-              <b className={remaining === 0 ? 'empty' : remaining < 10 ? 'low' : ''}>{percent}</b>
+              <QuotaPercent remaining={remaining} />
             </span>
             {resetsAt ? (
               <time dateTime={new Date(resetsAt).toISOString()}>{resetFormat.format(resetsAt)} 恢复</time>

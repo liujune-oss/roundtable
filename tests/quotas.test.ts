@@ -1,8 +1,23 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { agyQuota, codexQuota } from '../server/models.ts'
-import { quotaGroup } from '../src/identity.ts'
+import { compactQuota, quotaGroup } from '../src/identity.ts'
 import { defaultAgents } from '../src/types.ts'
+
+test('折叠摘要只取 Codex 周额度和当前 Antigravity 模型组的 5 小时额度', () => {
+  const [codex, agy] = defaultAgents()
+  const catalog = { codex: [], antigravity: [] }
+  const week = { minutes: 10080, remaining: 0 }
+  const short = { minutes: 300, remaining: 91 }
+  const quotas = { codex: [short, week], gemini: [week, short], thirdParty: [week] }
+  assert.deepEqual(compactQuota(codex, catalog, quotas), { period: '周', window: week })
+  assert.deepEqual(compactQuota({ ...agy, model: 'gemini-test' }, catalog, quotas), {
+    period: '5小时', window: short,
+  })
+  assert.equal(compactQuota({ ...agy, model: 'claude-test' }, catalog, quotas).window, undefined)
+  assert.equal(compactQuota(agy, catalog, quotas).window, undefined)
+  assert.equal(compactQuota(codex, catalog, { codex: [short] }).window, undefined)
+})
 
 test('Codex 用已用百分比换算剩余，恢复时间从秒转成毫秒，省略账号数据', () => {
   const limits = {

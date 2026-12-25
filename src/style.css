@@ -131,6 +131,16 @@ aside {
   width: 18px;
   height: 18px;
 }
+.brand-name {
+  white-space: nowrap;
+}
+.brand-name small {
+  margin-left: 2px;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0;
+  color: var(--sub);
+}
 .brand .icon {
   margin-left: auto;
   margin-right: -5px;
@@ -315,17 +325,101 @@ h3 {
   font-weight: 500;
 }
 .connections {
+  flex: none;
   grid-template-columns: minmax(0, 1fr);
   padding: 14px 10px 13px;
   border-block: 1px solid var(--line);
   display: grid;
-  gap: 12px;
 }
 .connections h3 {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0;
+  padding: 0 0 8px;
+}
+.agent-details,
+.agent-summary {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition: grid-template-rows 200ms ease;
+}
+.connections [inert] {
+  grid-template-rows: 0fr;
+}
+.agent-details > div,
+.agent-summary > div {
+  min-height: 0;
+  overflow: hidden;
+}
+.agent-details > div {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-inline: -4px;
+  padding-inline: 4px;
+}
+.agent-details .client-info {
+  flex: none;
+}
+.agent-details .client-info:first-child {
+  margin-top: 4px;
+}
+.agent-toggle svg {
+  transition: transform 200ms ease;
+}
+.compact .agent-toggle svg {
+  transform: rotate(180deg);
+}
+.agent-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 27px;
+  font-size: 11.5px;
+}
+.agent-line .avatar {
+  width: 19px;
+  height: 19px;
+}
+.agent-label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.summary-avatar {
+  position: relative;
+  display: flex;
+  flex: none;
+}
+.summary-avatar .avatar {
+  pointer-events: none;
+}
+.summary-avatar::after {
+  content: '';
+  position: absolute;
+  right: -2px;
+  bottom: -1px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--sub);
+  box-shadow: 0 0 0 1.5px var(--sidebar, #f7f8fc);
+}
+.summary-avatar.online::after {
+  background: #29b57e;
+}
+.summary-avatar.missing::after,
+.summary-avatar.signed-out::after {
+  background: var(--caution, #995b0a);
+}
+.agent-line .compact-quota {
+  display: inline-flex;
+  flex: none;
+  align-items: baseline;
+  gap: 4px;
+  margin: 0 0 0 auto;
+  font-size: 11px;
+  color: var(--sub);
 }
 .connections h3 button {
   width: 22px;
