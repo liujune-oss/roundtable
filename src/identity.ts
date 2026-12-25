@@ -1,12 +1,21 @@
-import { selectedModel, type Agent, type Message, type ModelCatalog, type Quotas, type Target } from './types.ts'
+import {
+  selectedModel,
+  type Agent,
+  type Integrator,
+  type Message,
+  type ModelCatalog,
+  type Quotas,
+  type Target,
+} from './types.ts'
 
 export const senderId = (m: Message) => m.agentId ?? m.from
 export function targetBusy(target: Target, pending: Message[]) {
   if (target === 'note') return false
   if (target === 'everyone' || target === 'both') return pending.length > 0
-  return pending.some((m) => senderId(m) === target)
+  if (target === 'consensus') return pending.some((m) => m.consensus)
+  return pending.some((m) => senderId(m) === target || m.consensus?.participants.includes(target))
 }
-export function agentName(agent: Agent, catalog: ModelCatalog) {
+export function agentName(agent: Integrator, catalog: ModelCatalog) {
   const option = selectedModel(catalog[agent.harness], agent.model)
   return option?.name || agent.model || '默认模型'
 }
@@ -35,6 +44,7 @@ export function agentTitle(agent: Agent, agents: Agent[], catalog: ModelCatalog)
 
 export function speakerName(m: Message, catalog?: ModelCatalog, agents?: Agent[]) {
   if (m.from === 'host') return '我'
+  if (m.from === 'consensus') return '共识报告'
   const reliable = !(m.from === 'antigravity' && m.reportedModel?.source === 'session')
   const model = (reliable && m.reportedModel?.id) || m.requestedModel
   const active = agents?.find((a) => a.id === senderId(m))
@@ -47,6 +57,7 @@ export function speakerName(m: Message, catalog?: ModelCatalog, agents?: Agent[]
 
 export function invitation(message: Message, replies: Message[], catalog: ModelCatalog, agents: Agent[]) {
   if (message.target === 'note') return '仅发言'
+  if (message.target === 'consensus') return '达成共识'
   if (message.review && replies[0]) return '请 ' + speakerName(replies[0], catalog, agents) + ' 评价'
   if (replies.length > 1) return '邀请 ' + replies.length + ' 位回答'
   return replies[0] ? '邀请 ' + speakerName(replies[0], catalog, agents) : '已点名'
@@ -54,6 +65,7 @@ export function invitation(message: Message, replies: Message[], catalog: ModelC
 
 export function targetFor(value: Target | undefined, agents: Agent[]): Target {
   if (!agents.length || value === 'note') return 'note'
+  if (value === 'consensus') return agents.length >= 2 ? value : 'note'
   if (!value || value === 'everyone' || value === 'both')
     return agents.length === 1 ? agents[0].id : 'everyone'
   // Never silently broaden a removed member's invitation to the whole room.
@@ -61,6 +73,7 @@ export function targetFor(value: Target | undefined, agents: Agent[]): Target {
 }
 export function targetLabel(target: Target, agents: Agent[], catalog: ModelCatalog) {
   if (target === 'note') return '仅发言'
+  if (target === 'consensus') return '达成共识'
   if (target === 'everyone' || target === 'both') return '全员回答'
   const agent = agents.find((a) => a.id === target)
   return agent ? agentTitle(agent, agents, catalog) : '已移除'

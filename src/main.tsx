@@ -29,6 +29,10 @@ import {
 } from 'lucide-react'
 import {
   defaultAgents,
+  defaultIntegrator,
+  consensusPlans,
+  type ConsensusDepth,
+  type Integrator,
   defaultPermissions,
   samePermissions,
   compatibleEffort,
@@ -63,6 +67,7 @@ import {
   targetBusy,
   targetFor,
 } from './identity'
+import { acceptance } from './consensus'
 import { BriefPanel } from './brief'
 import { roomUpdate } from './roomEvents'
 
@@ -81,6 +86,8 @@ type Draft = {
   text: string
   target: Target
   quote?: Message
+  depth?: ConsensusDepth
+  participants?: AgentId[]
   review?: boolean
   files?: PendingFile[]
   fileError?: string
@@ -380,6 +387,10 @@ function App() {
       JSON.parse(sessionStorage.getItem('newAgents') || 'null') ??
       defaultAgents(JSON.parse(sessionStorage.getItem('newModels') || '{}')),
   )
+  const [initialIntegrator, setInitialIntegrator] = useState<Integrator>(
+    () => JSON.parse(sessionStorage.getItem('newIntegrator') || 'null') ?? defaultIntegrator,
+  )
+  const integrator = room ? (room.integrator ?? defaultIntegrator) : initialIntegrator
   const agents = room?.agents ?? initialAgents
   const targets: Target[] = ['note', ...agents.map((a) => a.id)]
   if (agents.length > 1) targets.push('everyone')
@@ -442,7 +453,8 @@ function App() {
     if (withFiles && next.target && next.target !== 'note') next.target = 'note'
     if (next.review === undefined && ('quote' in next || (next.target && next.target !== draft.target)))
       next.review = false
-    if (next.target) sessionStorage.setItem('target:' + id, next.target)
+    if (next.target)
+      sessionStorage.setItem('target:' + id, next.target === 'consensus' ? 'note' : next.target)
     setDrafts((current) => ({ ...current, [id]: { ...(current[id] ?? draft), ...next } }))
   }
   function enqueue(added: PendingFile[]) {
@@ -462,16 +474,36 @@ function App() {
     return true
   }
   function moveDraft(next: string) {
-    sessionStorage.setItem('target:' + next, draft.target)
+    sessionStorage.setItem('target:' + next, draft.target === 'consensus' ? 'note' : draft.target)
     sessionStorage.removeItem('target:')
     sessionStorage.removeItem('newModels')
     sessionStorage.removeItem('newAgents')
+    sessionStorage.removeItem('newIntegrator')
+    setInitialIntegrator(defaultIntegrator)
     setInitialAgents(defaultAgents())
     setDrafts((d) => ({ ...d, '': initial, [next]: draft }))
   }
   const status = { codex: labels[health.codex], antigravity: labels[health.antigravity] }
   const pending = room?.busy ? room.messages.filter((m) => m.state === 'waiting') : []
-  const busy = targetBusy(draft.target, pending)
+  const consensus = draft.target === 'consensus'
+  const depth = draft.depth ?? 'standard'
+  const plan = consensusPlans[depth]
+  const available = agents.filter((a) => !targetBusy(a.id, pending)).map((a) => a.id)
+  const participants = draft.participants?.filter((id) => agents.some((a) => a.id === id)) ?? available
+  const busy =
+    targetBusy(draft.target, pending) ||
+    (consensus && (participants.length < 2 || participants.some((a) => !available.includes(a))))
+  const running = pending.find((m) => m.consensus)?.consensus
+  const consensusBlocked = loading || offline || modelSaving || sending || withFiles || available.length < 2
+  function selectConsensus(nextDepth: ConsensusDepth) {
+    draftPatch({
+      target: 'consensus',
+      depth: nextDepth,
+      participants: consensus ? participants : available,
+      review: false,
+    })
+    input.current?.focus()
+  }
   const canSend =
     !room?.draft &&
     !modelSaving &&
@@ -549,16 +581,20 @@ function App() {
     previousCount.current = pending.length
   }, [pending.length, loadQuotas])
   const memberBlocked = loading || offline || sending || modelSaving || !!room?.busy
-  async function saveAgents(next: Agent[]) {
+  async function saveAgents(next: Agent[], editor?: Integrator) {
     setError('')
     if (memberBlocked) return false
     if (!room) {
+      if (editor) {
+        setInitialIntegrator(editor)
+        sessionStorage.setItem('newIntegrator', JSON.stringify(editor))
+      }
       sessionStorage.setItem('newAgents', JSON.stringify(next))
       setInitialAgents(next)
     } else {
       setModelSaving(true)
       try {
-        await api('agents', { id, updated: room.updated, agents: next })
+        await api('agents', { id, updated: room.updated, agents: next, integrator: editor })
         await refresh()
       } catch (e) {
         const text = (e as Error).message
@@ -750,6 +786,7 @@ function App() {
           const next = await api<{ id: string }>('create', {
             ...data,
             agents: !id ? initialAgents : undefined,
+            integrator: !id ? initialIntegrator : undefined,
           })
           if (!id) moveDraft(next.id)
           await select(next.id)
@@ -778,6 +815,7 @@ function App() {
           title: (draft.text.trim().split('\n')[0] || shortName(files[0])).slice(0, 24),
           project,
           agents: initialAgents,
+          integrator: initialIntegrator,
         })
         next = result.id
         active.current = next
@@ -799,11 +837,12 @@ function App() {
           id: next,
           text: draft.text,
           target: draft.target,
+          ...(consensus && { participants, depth }),
           quote: draft.quote?.id,
           review: draft.review || undefined,
           updated: room?.updated,
         })
-      setDrafts((d) => ({ ...d, [next]: { text: '', target: draft.target } }))
+      setDrafts((d) => ({ ...d, [next]: { text: '', target: consensus ? 'note' : draft.target, depth } }))
       await refresh()
       requestAnimationFrame(() => {
         if (active.current !== next) return
@@ -827,6 +866,37 @@ function App() {
     } catch (err) {
       setToast((err as Error).message)
     }
+  }
+  async function adopt(report: Message) {
+    try {
+      await api('send', { id, text: acceptance, target: 'note', quote: report.id })
+      await refresh()
+      setToast('已记录采纳，未执行任何写入任务')
+    } catch (e) {
+      setToast((e as Error).message)
+    }
+  }
+  function discuss(report: Message) {
+    if (sending || withFiles || draft.text.trim() || draft.quote) {
+      setToast('请先处理输入框中的内容。')
+      return
+    }
+    if (available.length < 2) {
+      setToast('需要至少两位空闲的讨论成员。')
+      return
+    }
+    const c = report.consensus!
+    const question = room?.messages.find((m) => m.id === report.round)
+    const follow = report.state === 'done'
+    draftPatch({
+      target: 'consensus',
+      review: false,
+      depth: c.depth,
+      participants: c.participants.filter((member) => available.includes(member)),
+      quote: follow ? report : room?.messages.find((m) => m.id === question?.quote),
+      text: follow ? '请围绕上次报告中的分歧和待确认事项继续讨论。' : (question?.text ?? ''),
+    })
+    input.current?.focus()
   }
   function quote(msg: Message, next?: AgentId) {
     if (next && msg.from === 'host') {
@@ -871,20 +941,24 @@ function App() {
         </button>
         <div className="menu" id={menuId} popover="auto" onClick={(e) => e.currentTarget.hidePopover()}>
           <button onClick={() => act('edit')}>
-            <Pencil />会议设置
+            <Pencil />
+            会议设置
           </button>
           <button onClick={() => act('members')}>
-            <UsersRound />参会成员
+            <UsersRound />
+            参会成员
           </button>
           <button disabled={!target?.count} onClick={() => act('export')}>
-            <Download />导出 Markdown
+            <Download />
+            导出 Markdown
           </button>
           <button
             disabled={!target || target.busy || sending || offline}
             className="danger"
             onClick={() => target && askDelete(target)}
           >
-            <Trash2 />删除会议
+            <Trash2 />
+            删除会议
           </button>
         </div>
       </>
@@ -913,7 +987,9 @@ function App() {
         >
           <Trash2 />
         </button>
-      ) : roomOptions(r)}
+      ) : (
+        roomOptions(r)
+      )}
     </div>
   )
   return (
@@ -1032,9 +1108,10 @@ function App() {
             <div>
               {agents.map((agent) => {
                 const name = agentTitle(agent, agents, catalog)
-                const label = agentName(agent, catalog) === '默认模型'
-                  ? names[agent.harness] + ' · 默认' + agentSuffix(agent, agents, catalog)
-                  : name.replace(' (Medium)', ' (Med)')
+                const label =
+                  agentName(agent, catalog) === '默认模型'
+                    ? names[agent.harness] + ' · 默认' + agentSuffix(agent, agents, catalog)
+                    : name.replace(' (Medium)', ' (Med)')
                 return (
                   <div className="agent-line" key={agent.id} title={names[agent.harness] + ' · ' + name}>
                     <span
@@ -1050,7 +1127,12 @@ function App() {
                   </div>
                 )
               })}
-              {!agents.length && <button className="join" onClick={() => show('addAgent')}><Plus />添加成员</button>}
+              {!agents.length && (
+                <button className="join" onClick={() => show('addAgent')}>
+                  <Plus />
+                  添加成员
+                </button>
+              )}
             </div>
           </div>
           <div className="agent-details" id="agent-details" inert={compactAgents}>
@@ -1160,6 +1242,8 @@ function App() {
                 key={id}
                 room={room}
                 pending={pending}
+                discuss={discuss}
+                adopt={adopt}
                 catalog={catalog}
                 quote={quote}
                 stop={stop}
@@ -1183,11 +1267,15 @@ function App() {
               {pending.length > 0 && (
                 <div className="turn">
                   <span className="pulse" />
-                  {pending.length} 位成员回答中
-                  {pending.length < agents.length && ' · 可点名其他成员'}
+                  {running
+                    ? pending.length === 1
+                      ? '共识讨论中'
+                      : '共识讨论及单独回答中'
+                    : pending.length + ' 位成员回答中'}
+                  {available.length > 0 && ' · 可点名其他成员'}
                   <button onClick={() => stop(pending.length === 1 ? pending[0].id : undefined)}>
                     <Square size={11} />
-                    {pending.length === 1 ? '停止回答' : '停止全部'}
+                    {pending.length === 1 ? (running ? '停止共识' : '停止回答') : '停止全部'}
                   </button>
                 </div>
               )}
@@ -1232,7 +1320,8 @@ function App() {
                 {draft.quote && (
                   <div className="citation">
                     <span>
-                      {draft.review && '待评价 · '}{speakerName(draft.quote, catalog, agents)}　{quotePreview(draft.quote)}
+                      {draft.review && '待评价 · '}
+                      {speakerName(draft.quote, catalog, agents)}　{quotePreview(draft.quote)}
                     </span>
                     <button aria-label="取消引用" onClick={() => draftPatch({ quote: undefined })}>
                       <X size={15} />
@@ -1298,6 +1387,38 @@ function App() {
                     <span>本地路径</span>
                   </button>
                 </div>
+                {consensus && (
+                  <div className="consensus-options">
+                    <span>参与</span>
+                    {agents.map((a) => {
+                      const checked = participants.includes(a.id)
+                      const name = agentTitle(a, agents, catalog)
+                      return (
+                        <button
+                          key={a.id}
+                          type="button"
+                          aria-label={'参与讨论 · ' + name}
+                          title={name}
+                          aria-pressed={checked}
+                          disabled={sending || (!checked && !available.includes(a.id))}
+                          onClick={() =>
+                            draftPatch({
+                              participants: checked
+                                ? participants.filter((x) => x !== a.id)
+                                : [...participants, a.id],
+                            })
+                          }
+                        >
+                          {checked && <Check size={13} />}
+                          <span>{name}</span>
+                        </button>
+                      )
+                    })}
+                    <button className="editor-link" onClick={() => show('members')}>
+                      整合 · {agentName(integrator, catalog)}
+                    </button>
+                  </div>
+                )}
                 <div className="toolbar" role="group" aria-label="选择发言人">
                   {targets.map((t) => {
                     const member = agents.find((a) => a.id === t)
@@ -1326,6 +1447,31 @@ function App() {
                       </button>
                     )
                   })}
+                  <div className="consensus-control">
+                    <button
+                      className="target short"
+                      aria-label="达成共识"
+                      aria-pressed={consensus}
+                      disabled={consensusBlocked}
+                      title={consensusBlocked ? '至少需要两位空闲成员' : '发起只读共识讨论'}
+                      onClick={() => selectConsensus(depth)}
+                    >
+                      <TargetIcon target="consensus" name="达成共识" />
+                      达成共识
+                    </button>
+                    <select
+                      aria-label="共识深度"
+                      disabled={consensusBlocked}
+                      value={depth}
+                      onChange={(e) => selectConsensus(e.target.value as ConsensusDepth)}
+                    >
+                      {Object.entries(consensusPlans).map(([value, p]) => (
+                        <option value={value} key={value}>
+                          {p.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                   {!agents.length && (
                     <button className="join" onClick={() => show('addAgent')}>
                       <Plus />
@@ -1340,21 +1486,30 @@ function App() {
               <div className="hint">
                 <span>
                   <Check size={13} />
-                  {draft.target === 'note' ? '主持模式' : permissionHint}
+                  {consensus ? '只读讨论' : draft.target === 'note' ? '主持模式' : permissionHint}
                 </span>
-                {busy
-                  ? draft.target === 'everyone'
-                    ? '所有成员空闲后可邀请全员'
-                    : '该成员正在回答'
-                  : withFiles
-                    ? sending
-                      ? '正在保存到圆桌…'
-                      : '附件仅发言 · 点名时共享本地路径'
-                    : draft.target === 'note'
-                      ? '仅记录，不唤起 AI'
-                      : draft.target === 'everyone'
-                        ? agents.length + ' 位成员将独立回答'
-                        : '仅 ' + targetLabel(draft.target, agents, catalog) + ' 回答'}
+                {consensus
+                  ? busy
+                    ? '请选择至少两位空闲成员'
+                    : plan.stages.length +
+                      ' 个阶段 · ' +
+                      participants.length +
+                      ' 人表态 · 最多调用 ' +
+                      (participants.length * (plan.stages.length - 1) + 1) +
+                      ' 次'
+                  : busy
+                    ? draft.target === 'everyone'
+                      ? '所有成员空闲后可邀请全员'
+                      : '该成员正在回答'
+                    : withFiles
+                      ? sending
+                        ? '正在保存到圆桌…'
+                        : '附件仅发言 · 点名时共享本地路径'
+                      : draft.target === 'note'
+                        ? '仅记录，不唤起 AI'
+                        : draft.target === 'everyone'
+                          ? agents.length + ' 位成员将独立回答'
+                          : '仅 ' + targetLabel(draft.target, agents, catalog) + ' 回答'}
                 <span>Enter 发送　 Shift + Enter 换行</span>
               </div>
             </div>
@@ -1471,6 +1626,7 @@ function App() {
             loading={modelsLoading}
             status={status}
             save={saveAgents}
+            integrator={integrator}
             refresh={() => loadModels(true)}
             error={error}
           />
@@ -1519,6 +1675,14 @@ function App() {
           <h4>02　控制发言</h4>
           <p>
             「仅发言」只记下你的补充。成员回答时可继续点名其他空闲成员。所有成员空闲时可选「全员回答」，让大家同时独立作答。多人共同修改时请分配不同文件。全员回答没有明确分工时，由首位具备对应权限的成员写入。
+          </p>
+          <p>
+            「达成共识」可选 2 至 3 位空闲成员。快速、标准、深度共识分别进行 0、1、2
+            轮交叉评审。整合人使用独立会话提出方案，不投票。发送前请核对调用次数。
+          </p>
+          <p>
+            共识讨论期间禁止写入项目和笔记。采纳只记录主持人的决定，继续讨论只填入草稿。可在成员管理中单独设置方案整合
+            Agent。
           </p>
           <h4>03　管理成员和模型</h4>
           <p>

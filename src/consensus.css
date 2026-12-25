@@ -1,0 +1,210 @@
+.consensus-control,
+.consensus-options,
+.consensus-heading,
+.consensus-current,
+.consensus-tasks,
+.consensus-vote {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.consensus-control {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  gap: 0;
+  flex: none;
+  padding: 1px;
+}
+.consensus-control:has([aria-pressed='true']) {
+  border-color: var(--accent-line, #c9c3ff);
+  background: var(--tint-subtle, #faf9ff);
+}
+.consensus-control select {
+  border: 0;
+  font: inherit;
+  font-size: 12px;
+  color: var(--indigo);
+  background: var(--panel);
+  border-radius: 7px;
+  padding: 5px 3px;
+  margin: 0 3px;
+  cursor: pointer;
+}
+.consensus-control select:disabled {
+  opacity: 0.5;
+}
+.consensus-options {
+  padding: 8px 3px 10px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--sub);
+}
+.consensus-options button {
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  max-width: 100%;
+}
+.consensus-options button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.consensus-options [aria-pressed='true'] {
+  background: var(--tint);
+  border-color: transparent;
+  color: var(--indigo);
+}
+.consensus-options .editor-link {
+  margin-left: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  border: 0;
+}
+.consensus-card {
+  background: var(--panel);
+  border: 1px solid var(--accent-line, #dedaf8);
+  box-shadow: 0 3px 12px #2b234807;
+  border-radius: 16px;
+  padding: 18px 22px;
+  margin: 8px 0 18px;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.consensus-heading {
+  color: var(--indigo);
+}
+.consensus-heading strong {
+  font-size: 16px;
+}
+.consensus-heading time {
+  margin-left: auto;
+}
+.consensus-meta,
+.consensus-heading time,
+.consensus-tasks {
+  color: var(--sub);
+  font-size: 12px;
+}
+.consensus-meta {
+  margin: 5px 0 12px;
+}
+.consensus-card h4 {
+  margin: 16px 0 8px;
+}
+.consensus-vote {
+  padding: 11px 0;
+  border-top: 1px solid var(--line);
+}
+.consensus-vote b {
+  margin-left: auto;
+  color: var(--sub);
+  font-size: 12px;
+}
+.consensus-vote b[data-stance='反对'] {
+  color: var(--danger, #b0394b);
+}
+.consensus-vote b[data-stance='保留意见'] {
+  color: var(--caution, #995b0a);
+}
+.consensus-vote b[data-stance='同意'] {
+  color: var(--success, #15745e);
+}
+.consensus-vote p {
+  width: 100%;
+  font-size: 14px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+}
+.consensus-history {
+  border-top: 1px solid var(--line);
+  margin-top: 12px;
+  padding-top: 10px;
+}
+.consensus-history summary {
+  cursor: pointer;
+  padding: 3px 0;
+  color: var(--indigo);
+}
+.consensus-history details summary {
+  color: var(--body, #515769);
+}
+.consensus-history .markdown {
+  font-size: 14px;
+}
+.consensus-card .actions {
+  flex-wrap: wrap;
+  gap: 9px;
+}
+.consensus-card .actions button:first-child,
+.consensus-current button {
+  color: var(--indigo);
+}
+.consensus-current button {
+  margin-left: auto;
+}
+.consensus-tasks {
+  margin-top: 9px;
+  gap: 12px;
+}
+.consensus-tasks > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.phase-track {
+  display: flex;
+  gap: 5px;
+  margin: 14px 0;
+}
+.phase-track i {
+  flex: 1;
+  height: 4px;
+  border-radius: 3px;
+  background: var(--line);
+}
+.phase-track .started {
+  background: var(--indigo);
+}
+@media (max-width: 1080px) {
+  .composer .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+  }
+  .composer .toolbar > .target:not(.short) {
+    max-width: 170px;
+  }
+}
+@media (max-width: 720px) {
+  .consensus-card {
+    padding: 14px;
+  }
+  .consensus-heading time {
+    display: none;
+  }
+  .composer .toolbar > .target:not(.short) {
+    max-width: 42%;
+  }
+  .consensus-options {
+    gap: 4px;
+  }
+  .consensus-options button:not(.editor-link) {
+    max-width: 46%;
+  }
+}
+
+.consensus-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+}
+.consensus-counts span {
+  padding: 3px 8px;
+  color: var(--indigo);
+  background: var(--tint);
+  border-radius: 6px;
+}
+.agent-form p + h3 {
+  margin-top: 16px;
+}

@@ -14,7 +14,35 @@ export type Agent = {
   effort?: string
   permissions?: Permissions
 }
-export type Target = AgentId | 'note' | 'both' | 'everyone'
+export type Integrator = Pick<Agent, 'harness' | 'model' | 'effort'>
+export const defaultIntegrator: Integrator = { harness: 'codex', model: '' }
+export type Target = AgentId | 'note' | 'both' | 'everyone' | 'consensus'
+export const consensusPlans = {
+  quick: { name: '快速共识', stages: ['独立思考', '方案整合', '最终表态'] },
+  standard: { name: '标准共识', stages: ['独立思考', '交叉评审', '方案整合', '最终表态'] },
+  deep: {
+    name: '深度共识',
+    stages: ['独立思考', '第一轮交叉评审', '第二轮交叉评审', '方案整合', '最终表态'],
+  },
+} as const
+export type ConsensusDepth = keyof typeof consensusPlans
+export const stances = ['同意', '保留意见', '反对', '无法判断'] as const
+export type Stance = (typeof stances)[number]
+export type Contribution = {
+  agentId?: AgentId
+  name: string
+  state: Message['state']
+  text: string
+  stance?: Stance
+}
+export type Consensus = {
+  depth: ConsensusDepth
+  started: number
+  participants: AgentId[]
+  integrator: string
+  stages: Contribution[][]
+  outcome?: string
+}
 export function defaultAgents(models: ModelChoices = {}): Agent[] {
   return members.map((harness) => ({ id: harness, harness, model: models[harness] || '' }))
 }
@@ -31,7 +59,8 @@ export type Attachment = { name: string; path: string; size: number; source: 'up
 export type Message = {
   attachments?: Attachment[]
   id: string
-  from: Member | 'host'
+  from: Member | 'host' | 'consensus'
+  consensus?: Consensus
   text: string
   time: number
   state: 'done' | 'waiting' | 'stopped' | 'error'
@@ -55,7 +84,13 @@ export type RoomInfo = {
   count: number
   draft?: boolean
 }
-export type Room = RoomInfo & { agents: Agent[]; brief?: Brief; messages: Message[]; models?: ModelChoices }
+export type Room = RoomInfo & {
+  agents: Agent[]
+  integrator?: Integrator
+  brief?: Brief
+  messages: Message[]
+  models?: ModelChoices
+}
 export type Health = Record<Member, 'online' | 'signed-out' | 'missing' | 'unknown'>
 
 export type QuotaWindow = { minutes: number; remaining: number; resetsAt?: number }

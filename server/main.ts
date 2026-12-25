@@ -9,7 +9,7 @@ import { basename, extname, join, resolve } from 'node:path'
 import { Meetings, InputError } from './meetings.ts'
 import { health, runClient } from './clients.ts'
 import { catalog, modelId, quotas } from './models.ts'
-import { validateAgents } from './agents.ts'
+import { validateAgents, validateIntegrator } from './agents.ts'
 import { members, defaultAgents, type Member, type ModelChoices } from '../src/types.ts'
 
 async function validateOption(member: Member, model: string) {
@@ -189,12 +189,25 @@ const server = createServer(async (req, res) => {
           const choices = await initialModels(models)
           const roster =
             payload.agents !== undefined ? await validateAgents(payload.agents, defaultAgents()) : undefined
-          return json({ id: meetings.create(title, project, choices, roster) })
+          return json({
+            id: meetings.create(
+              title,
+              project,
+              choices,
+              roster,
+              await validateIntegrator(payload.integrator),
+            ),
+          })
         }
         case '/api/agents': {
           const existing = meetings.view(id)
           const agents = await validateAgents(payload.agents, existing.agents)
-          meetings.setAgents(id, agents, payload.updated)
+          meetings.setAgents(
+            id,
+            agents,
+            payload.updated,
+            await validateIntegrator(payload.integrator, existing.integrator),
+          )
           break
         }
         case '/api/model':
@@ -211,7 +224,17 @@ const server = createServer(async (req, res) => {
           if ('attachments' in payload || 'files' in payload)
             throw new InputError('请使用附件入口以仅发言模式发送。')
           return json({
-            round: meetings.send(id, text, target, quote, payload.updated, undefined, payload.review),
+            round: meetings.send(
+              id,
+              text,
+              target,
+              quote,
+              payload.updated,
+              undefined,
+              payload.review,
+              payload.participants,
+              payload.depth,
+            ),
           })
         case '/api/stop':
           meetings.stop(id, message)

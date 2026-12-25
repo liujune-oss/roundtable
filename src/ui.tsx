@@ -1,3 +1,4 @@
+import { ConsensusCard, acceptance } from './consensus'
 import { copyText } from './clipboard'
 import { useEffect, useRef, type ReactNode } from 'react'
 import {
@@ -8,6 +9,7 @@ import {
   CornerUpLeft,
   FileText,
   Lightbulb,
+  Handshake,
   MessageCircle,
   MessagesSquare,
   ScanSearch,
@@ -42,6 +44,7 @@ export function HostAvatar() {
 
 export function TargetIcon({ target, name }: { target: Target; name: string }) {
   if (target === 'both' || target === 'everyone') return <MessagesSquare size={16} />
+  if (target === 'consensus') return <Handshake size={16} />
   if (target === 'note') return <MessageCircle size={16} />
   return <ModelAvatar name={name} />
 }
@@ -108,9 +111,34 @@ export function Welcome({ fill }: { fill: (text: string) => void }) {
   )
 }
 
+function renderMarkdown(text: string) {
+  return (
+    <div className="markdown">
+      <Markdown
+        remarkPlugins={[remarkGfm]}
+        components={{
+          a: ({ href, children }) =>
+            href?.match(/^https?:\/\//) ? (
+              <a href={href} target="_blank" rel="noreferrer">
+                {children}
+              </a>
+            ) : (
+              <span>{children}</span>
+            ),
+          img: ({ alt }) => <span>{alt}</span>,
+        }}
+      >
+        {text}
+      </Markdown>
+    </div>
+  )
+}
+
 export function Thread({
   room,
   pending,
+  discuss,
+  adopt,
   catalog,
   quote,
   stop,
@@ -118,6 +146,8 @@ export function Thread({
 }: {
   room: Room
   pending: Message[]
+  discuss: (m: Message) => void
+  adopt: (m: Message) => Promise<void>
   catalog: ModelCatalog
   quote: (msg: Message, next?: AgentId) => void
   stop: (message: string) => void
@@ -127,7 +157,11 @@ export function Thread({
   const nearEnd = useRef(true)
   useEffect(() => {
     const el = ref.current
-    if (el && nearEnd.current) el.scrollTop = el.scrollHeight
+    if (!el || !nearEnd.current) return
+    const last = room.messages.at(-1)
+    if (last?.consensus && last.state === 'done') {
+      document.getElementById('m-' + last.id)?.scrollIntoView({ block: 'start' })
+    } else el.scrollTop = el.scrollHeight
   }, [room.messages.length, room.updated])
   const messages = new Map(room.messages.map((msg) => [msg.id, msg]))
   const rounds = Map.groupBy(
@@ -155,125 +189,125 @@ export function Thread({
               {(!i || day !== new Date(room.messages[i - 1].time).toLocaleDateString('zh-CN')) && (
                 <div className="date">{day}</div>
               )}
-              <article id={'m-' + m.id} className={'post ' + m.from}>
-                {m.from === 'host' ? <HostAvatar /> : <ModelAvatar name={name} />}
-                <div className="post-body">
-                  <header>
-                    <strong title={m.from === 'host' ? undefined : modelHint(m)}>{name}</strong>
-                    {m.requestedEffort && (
-                      <span className="badge" title="本轮指定的思考深度">
-                        {effortLabel(m.requestedEffort)}
-                      </span>
+              {m.consensus ? (
+                <div id={'m-' + m.id}>
+                  <ConsensusCard
+                    message={m}
+                    question={messages.get(m.round)?.text ?? ''}
+                    stop={() => stop(m.id)}
+                    continueDiscussion={() => discuss(m)}
+                    adopt={() => adopt(m)}
+                    adopted={room.messages.some(
+                      (note) => note.target === 'note' && note.quote === m.id && note.text === acceptance,
                     )}
-                    {m.target && (
-                      <span className="badge">
-                        {invitation(m, rounds.get(m.round) ?? [], catalog, room.agents)}
-                      </span>
-                    )}
-                    <time>
-                      {time.toLocaleTimeString('zh-CN', {
-                        hour: '2-digit',
-                        minute: '2-digit',
-                        hour12: false,
-                      })}
-                    </time>
-                  </header>
-                  {prev && (
-                    <button
-                      className="quoted"
-                      onClick={() =>
-                        document
-                          .getElementById('m-' + prev.id)
-                          ?.scrollIntoView({ block: 'center', behavior: 'smooth' })
-                      }
-                    >
-                      {speakerName(prev, catalog, room.agents)}　{quotePreview(prev)}
-                    </button>
-                  )}
-                  {m.state === 'done' && (
-                    <>
-                      {m.from === 'host' ? (
-                        <>
-                          <div className="plain">{m.text}</div>
-                          {m.attachments?.length ? (
-                            <AttachmentCards items={m.attachments} toast={toast} />
-                          ) : null}
-                        </>
-                      ) : (
-                        <div className="markdown">
-                          <Markdown
-                            remarkPlugins={[remarkGfm]}
-                            components={{
-                              a: ({ href, children }) =>
-                                href?.match(/^https?:\/\//) ? (
-                                  <a href={href} target="_blank" rel="noreferrer">
-                                    {children}
-                                  </a>
-                                ) : (
-                                  <span>{children}</span>
-                                ),
-                              img: ({ alt }) => <span>{alt}</span>,
-                            }}
-                          >
-                            {m.text}
-                          </Markdown>
-                        </div>
-                      )}
-                      <footer className="actions">
-                        <button onClick={() => quote(m)}>
-                          <CornerUpLeft />
-                          引用
-                        </button>
-                        {m.from !== 'host' &&
-                          room.agents
-                            .filter((a) => a.id !== author)
-                            .map((agent) => (
-                              <button
-                                key={agent.id}
-                                disabled={targetBusy(agent.id, pending)}
-                                onClick={() => quote(m, agent.id)}
-                              >
-                                <AtSign />请 {agentTitle(agent, room.agents, catalog)} 评价
-                              </button>
-                            ))}
-                        <button
-                          onClick={() =>
-                            copyText([m.text, ...(m.attachments ?? []).map((f) => f.path)].join('\n')).then(
-                              () => toast('已复制'),
-                              () => toast('未能访问剪贴板'),
-                            )
-                          }
-                        >
-                          <Copy />
-                          复制
-                        </button>
-                      </footer>
-                    </>
-                  )}
-                  {m.state === 'waiting' && (
-                    <div className="waiting">
-                      <span className="pulse" />
-                      正在思考
-                      <button onClick={() => stop(m.id)}>
-                        <CircleStop size={15} />
-                        停止
-                      </button>
-                    </div>
-                  )}
-                  {m.state === 'error' && <div className="failure">{m.text}</div>}
-                  {m.state === 'stopped' && <div className="muted">已停止回答</div>}
-                  {(m.state === 'stopped' || m.state === 'error') &&
-                    room.agents.some((a) => a.id === author) && (
-                      <button
-                        className="retry"
-                        disabled={targetBusy(author as AgentId, pending)}
-                        onClick={() => quote(messages.get(m.round)!, author as AgentId)}
-                      >
-                        重新点名
-                      </button>
-                    )}
+                    toast={toast}
+                    render={renderMarkdown}
+                  />
                 </div>
-              </article>
+              ) : (
+                <article id={'m-' + m.id} className={'post ' + m.from}>
+                  {m.from === 'host' ? <HostAvatar /> : <ModelAvatar name={name} />}
+                  <div className="post-body">
+                    <header>
+                      <strong title={m.from === 'host' ? undefined : modelHint(m)}>{name}</strong>
+                      {m.requestedEffort && (
+                        <span className="badge" title="本轮指定的思考深度">
+                          {effortLabel(m.requestedEffort)}
+                        </span>
+                      )}
+                      {m.target && (
+                        <span className="badge">
+                          {invitation(m, rounds.get(m.round) ?? [], catalog, room.agents)}
+                        </span>
+                      )}
+                      <time>
+                        {time.toLocaleTimeString('zh-CN', {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                          hour12: false,
+                        })}
+                      </time>
+                    </header>
+                    {prev && (
+                      <button
+                        className="quoted"
+                        onClick={() =>
+                          document
+                            .getElementById('m-' + prev.id)
+                            ?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+                        }
+                      >
+                        {speakerName(prev, catalog, room.agents)}　{quotePreview(prev)}
+                      </button>
+                    )}
+                    {m.state === 'done' && (
+                      <>
+                        {m.from === 'host' ? (
+                          <>
+                            <div className="plain">{m.text}</div>
+                            {m.attachments?.length ? (
+                              <AttachmentCards items={m.attachments} toast={toast} />
+                            ) : null}
+                          </>
+                        ) : (
+                          renderMarkdown(m.text)
+                        )}
+                        <footer className="actions">
+                          <button onClick={() => quote(m)}>
+                            <CornerUpLeft />
+                            引用
+                          </button>
+                          {m.from !== 'host' &&
+                            room.agents
+                              .filter((a) => a.id !== author)
+                              .map((agent) => (
+                                <button
+                                  key={agent.id}
+                                  disabled={targetBusy(agent.id, pending)}
+                                  onClick={() => quote(m, agent.id)}
+                                >
+                                  <AtSign />请 {agentTitle(agent, room.agents, catalog)} 评价
+                                </button>
+                              ))}
+                          <button
+                            onClick={() =>
+                              copyText([m.text, ...(m.attachments ?? []).map((f) => f.path)].join('\n')).then(
+                                () => toast('已复制'),
+                                () => toast('未能访问剪贴板'),
+                              )
+                            }
+                          >
+                            <Copy />
+                            复制
+                          </button>
+                        </footer>
+                      </>
+                    )}
+                    {m.state === 'waiting' && (
+                      <div className="waiting">
+                        <span className="pulse" />
+                        正在思考
+                        <button onClick={() => stop(m.id)}>
+                          <CircleStop size={15} />
+                          停止
+                        </button>
+                      </div>
+                    )}
+                    {m.state === 'error' && <div className="failure">{m.text}</div>}
+                    {m.state === 'stopped' && <div className="muted">已停止回答</div>}
+                    {(m.state === 'stopped' || m.state === 'error') &&
+                      room.agents.some((a) => a.id === author) && (
+                        <button
+                          className="retry"
+                          disabled={targetBusy(author as AgentId, pending)}
+                          onClick={() => quote(messages.get(m.round)!, author as AgentId)}
+                        >
+                          重新点名
+                        </button>
+                      )}
+                  </div>
+                </article>
+              )}
             </div>
           )
         })}

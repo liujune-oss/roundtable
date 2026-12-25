@@ -1,4 +1,11 @@
-import { members, maxAgents, selectedModel, type Agent, type ModelCatalog } from '../src/types.ts'
+import {
+  members,
+  maxAgents,
+  selectedModel,
+  type Agent,
+  type Integrator,
+  type ModelCatalog,
+} from '../src/types.ts'
 import { InputError } from './briefs.ts'
 import { catalog, modelId } from './models.ts'
 
@@ -54,4 +61,22 @@ export async function validateAgents(
     result.push(agent)
   }
   return result
+}
+
+// An integrator has a model choice, never a participant ID or tool grants.
+export async function validateIntegrator(
+  input: unknown,
+  previous?: Integrator,
+  lookup: () => Promise<ModelCatalog> = catalog,
+) {
+  if (input === undefined) return previous
+  if (!input || typeof input !== 'object') throw new InputError('方案整合 Agent 设置无效。')
+  const { harness, model, effort } = input as Integrator
+  if (!members.includes(harness)) throw new InputError('请选择整合人使用的客户端。')
+  const [validated] = await validateAgents(
+    [{ id: harness, harness, model, effort }],
+    [{ id: harness, harness, model: '', ...(previous?.harness === harness ? previous : {}) }],
+    lookup,
+  )
+  return { harness: validated.harness, model: validated.model, effort: validated.effort }
 }

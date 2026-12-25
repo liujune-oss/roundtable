@@ -19,6 +19,8 @@ import {
   defaultPermissions,
   samePermissions,
   type Agent,
+  type Integrator,
+  type ConsensusDepth,
   type Attachment,
   type AgentId,
   type Member,
@@ -29,6 +31,7 @@ import {
   type Target,
 } from '../src/types.ts'
 import { buildPrompt, type MemberSession } from './context.ts'
+import { createConsensus, participants, runConsensus, stopConsensus } from './consensus.ts'
 import { knownModels } from './models.ts'
 import { senderId, targetBusy } from '../src/identity.ts'
 import { ClientFailure, type Runner } from './clients.ts'
@@ -78,7 +81,8 @@ export class Meetings {
         for (const msg of room.messages) {
           if (msg.state !== 'waiting' || msg.from === 'host') continue
           msg.state = 'stopped'
-          delete room.sessions[msg.agentId ?? msg.from]
+          if (msg.from === 'consensus') stopConsensus(msg.consensus!)
+          else delete room.sessions[msg.agentId ?? msg.from]
         }
         this.save(room)
       }
@@ -106,7 +110,7 @@ export class Meetings {
   list(): RoomInfo[] {
     return Array.from(
       this.rooms.values(),
-      ({ messages, sessions, models, agents, brief, importKey, ...info }) => ({
+      ({ messages, sessions, models, agents, integrator, brief, importKey, ...info }) => ({
         draft: !!brief && !brief.confirmedAt,
         ...info,
         count: messages.length,
@@ -119,8 +123,14 @@ export class Meetings {
     for (const a of room.agents) if (a.id === a.harness && a.model) models[a.harness] = a.model
     return { ...room, models, draft: !!room.brief && !room.brief.confirmedAt, count: room.messages.length }
   }
-  create(title: string, project: string, models: ModelChoices = {}, agents = defaultAgents(models)) {
-    return this.add(title, project, agents)
+  create(
+    title: string,
+    project: string,
+    models: ModelChoices = {},
+    agents = defaultAgents(models),
+    integrator?: Integrator,
+  ) {
+    return this.add(title, project, agents, { integrator })
   }
   importDraft(input: unknown) {
     const data = parseImport(input)
@@ -150,7 +160,12 @@ export class Meetings {
     room.brief = { ...brief, ...data, version: version + 1, confirmedAt: confirm ? Date.now() : undefined }
     this.save(room)
   }
-  private add(title: string, project: string, agents: Agent[], extra?: Pick<Stored, 'brief' | 'importKey'>) {
+  private add(
+    title: string,
+    project: string,
+    agents: Agent[],
+    extra?: Pick<Stored, 'brief' | 'importKey' | 'integrator'>,
+  ) {
     if (agents.length > maxAgents) throw new InputError('每场会议最多 3 位 Agent。')
     const room: Stored = {
       ...extra,
@@ -168,7 +183,7 @@ export class Meetings {
     this.save(room, extra?.brief ? 'import' : undefined)
     return room.id
   }
-  setAgents(id: string, agents: Agent[], updated: number) {
+  setAgents(id: string, agents: Agent[], updated: number, integrator?: Integrator) {
     const room = this.get(id)
     if (room.busy) throw new InputError('请等待本轮结束后再修改成员。')
     if (room.updated !== updated) throw new InputError('会议已更新，请重新打开成员管理。')
@@ -185,6 +200,7 @@ export class Meetings {
       const next = agents.find((kept) => kept.id === a.id)
       if (!next || !samePermissions(a.permissions, next.permissions)) delete room.sessions[a.id]
     }
+    if (integrator) room.integrator = integrator
     room.agents = agents.map((a) => ({ ...a }))
     this.save(room)
   }
@@ -234,30 +250,45 @@ export class Meetings {
     updated?: number,
     attachments?: Attachment[],
     review = false,
+    participantIds?: unknown,
+    depth: ConsensusDepth = 'standard',
   ) {
     const room = this.get(id)
     if (room.brief && !room.brief.confirmedAt) throw new InputError('请先确认简报，再开始发言。')
     if (attachments?.length && target !== 'note') throw new InputError('附件只能以仅发言模式发送。')
     const all = target === 'everyone' || (target === 'both' && room.agents.length === 2)
-    const invited = room.agents.filter((a) => all || a.id === target)
+    const consensus = target === 'consensus'
+    const invited = consensus
+      ? participants(room.agents, participantIds)
+      : room.agents.filter((a) => all || a.id === target)
     if (target !== 'note' && !invited.length) throw new InputError('请先添加或重新选择发言人。')
     if (updated !== undefined && target !== 'note') {
-      const earliest = all ? room.updated : (this.changedAt.get(invited[0]) ?? room.updated)
+      const earliest = all || consensus ? room.updated : (this.changedAt.get(invited[0]) ?? room.updated)
       if (!Number.isSafeInteger(updated) || updated < earliest || updated > room.updated)
         throw new InputError('会议已更新，请核对成员后重试。')
     }
     const pending = room.busy ? room.messages.filter((m) => m.state === 'waiting') : []
+    if (consensus && invited.some((a) => targetBusy(a.id, pending)))
+      throw new InputError('参与共识的成员正在回答，请重新选择。')
     if (targetBusy(target, pending))
       throw new InputError(
         all ? '请等待或停止上一轮回答，再邀请全员。' : '该成员正在回答，请点名其他成员或仅发言。',
       )
     const deferred = pending.map((m) => m.id)
-    const cited = quote === undefined ? undefined : room.messages.find((m) => m.id === quote && m.state === 'done')
-    if (quote !== undefined && !cited)
-      throw new InputError('引用的消息不可用。')
-    if (typeof review !== 'boolean' || (review && (
-      !cited || cited.from === 'host' || all || target === 'note' || senderId(cited) === target
-    ))) throw new InputError('请引用另一位成员已完成的回答并单独点名评价者。')
+    const cited =
+      quote === undefined ? undefined : room.messages.find((m) => m.id === quote && m.state === 'done')
+    if (quote !== undefined && !cited) throw new InputError('引用的消息不可用。')
+    if (
+      typeof review !== 'boolean' ||
+      (review &&
+        (!cited ||
+          cited.from === 'host' ||
+          all ||
+          consensus ||
+          target === 'note' ||
+          senderId(cited) === target))
+    )
+      throw new InputError('请引用另一位成员已完成的回答并单独点名评价者。')
     if (target !== 'note' && projectPath(room.project) !== room.project)
       throw new InputError('项目路径已发生变化。')
     const round = randomUUID()
@@ -279,11 +310,24 @@ export class Meetings {
       review: review || undefined,
     }
     // Freeze the public transcript before either client starts. Notes added mid-turn wait for the next invitation.
+    const discussion = consensus ? createConsensus(room, invited, depth) : undefined
     const history = room.messages.slice()
     room.messages.push(host)
     const options = knownModels()
     const chosen = (a: Agent) => a.model || options[a.harness].find((x) => x.default)?.id
-    const jobs = invited.map((agent) => {
+    const report: Message | undefined = consensus
+      ? {
+          id: randomUUID(),
+          from: 'consensus',
+          round,
+          text: '',
+          time: host.time,
+          state: 'waiting',
+          consensus: discussion,
+        }
+      : undefined
+    if (report) room.messages.push(report)
+    const jobs = (consensus ? [] : invited).map((agent) => {
       const same = room.agents.filter((a) => a.harness === agent.harness && chosen(a) === chosen(agent))
       const msg: Message = {
         id: randomUUID(),
@@ -311,6 +355,36 @@ export class Meetings {
       room.updated = before
       for (const { msg } of jobs) this.pending.delete(msg.id)
       throw error
+    }
+    if (report) {
+      const controller = new AbortController()
+      this.pending.set(report.id, controller)
+      void runConsensus(this.run, room, history, host, invited, report, controller.signal, () =>
+        this.save(room, invited),
+      )
+        .then(
+          (text) => {
+            if (controller.signal.aborted) return
+            report.state = 'done'
+            report.text = text
+          },
+          (error) => {
+            if (controller.signal.aborted) return
+            controller.abort()
+            stopConsensus(report.consensus!)
+            report.state = 'error'
+            report.consensus!.outcome = '结论不完整'
+            report.text = error instanceof Error ? error.message : '讨论失败。'
+          },
+        )
+        .finally(() => {
+          this.pending.delete(report.id)
+          if (report.state !== 'stopped') {
+            report.time = Date.now()
+            this.save(room, invited)
+          }
+        })
+      return round
     }
     for (const { agent, msg, controller, replyNumber } of jobs) {
       const saved = room.sessions[agent.id]
@@ -382,8 +456,14 @@ export class Meetings {
     for (const msg of room.messages) {
       if (msg.state !== 'waiting' || msg.from === 'host' || (message && msg.id !== message)) continue
       this.pending.get(msg.id)?.abort()
-      stopped.add(msg.agentId ?? msg.from)
-      delete room.sessions[msg.agentId ?? msg.from]
+      this.pending.delete(msg.id)
+      if (msg.from === 'consensus') {
+        stopConsensus(msg.consensus!)
+        for (const participant of msg.consensus!.participants) stopped.add(participant)
+      } else {
+        stopped.add(msg.agentId ?? msg.from)
+        delete room.sessions[msg.agentId ?? msg.from]
+      }
       msg.state = 'stopped'
     }
     this.save(

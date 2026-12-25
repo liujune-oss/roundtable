@@ -5,6 +5,7 @@ import {
   defaultPermissions,
   samePermissions,
   type Permissions,
+  type Integrator,
   maxAgents,
   names,
   compatibleEffort,
@@ -175,8 +176,7 @@ export function MemberQuota({
         return (
           <div key={minutes}>
             <span>
-              {period}剩余{' '}
-              <QuotaPercent remaining={remaining} />
+              {period}剩余 <QuotaPercent remaining={remaining} />
             </span>
             {resetsAt ? (
               <time dateTime={new Date(resetsAt).toISOString()}>{resetFormat.format(resetsAt)} 恢复</time>
@@ -240,7 +240,8 @@ type Props = {
   blocked: boolean
   loading: boolean
   status: Record<Member, string>
-  save: (value: Agent[]) => Promise<boolean>
+  integrator: Integrator
+  save: (value: Agent[], integrator?: Integrator) => Promise<boolean>
   refresh: () => void
   error: string
 }
@@ -254,6 +255,7 @@ export function Members({
   loading,
   status,
   save,
+  integrator,
   refresh,
   error,
 }: Props) {
@@ -265,20 +267,24 @@ export function Members({
   const [permissions, setPermissions] = useState<Permissions>(initialAgent?.permissions ?? defaultPermissions)
   const [fault, setFault] = useState('')
   const options = harness ? catalog[harness] : []
-  const allowDefault = form && form !== 'new' && form.id === harness
+  const editor: Agent = { ...integrator, id: 'agent-integrator' }
+  const integrating = form && form !== 'new' && form.id === editor.id
+  const allowDefault = integrating || (form && form !== 'new' && form.id === harness)
   const option = model || allowDefault ? selectedModel(options, model) : undefined
   const editing = form && form !== 'new' ? form : undefined
   const sameModel =
     editing && editing.harness === harness && editing.model === model && editing.effort === effort
   const changedPermissions = editing && !samePermissions(editing.permissions, permissions)
-  const latest = agents.find((a) => a.id === editing?.id)
+  const latest = integrating ? editor : agents.find((a) => a.id === editing?.id)
   const stale =
     editing &&
     (!latest ||
+      latest.harness !== editing.harness ||
       latest.model !== editing.model ||
       latest.effort !== editing.effort ||
       !samePermissions(latest.permissions, editing.permissions))
-  const canSubmit = !stale && !!harness && !blocked && (sameModel ? changedPermissions : !!option)
+  const canSubmit =
+    !stale && !!harness && !blocked && (sameModel ? changedPermissions : !!option || (integrating && !model))
   function start(agent: 'new' | Agent) {
     setForm(agent)
     setHarness(agent === 'new' ? undefined : agent.harness)
@@ -289,6 +295,10 @@ export function Members({
   }
   async function submit() {
     if (!harness || !form || !canSubmit) return
+    if (integrating) {
+      if (await save(agents, { harness, model, effort })) setForm(undefined)
+      return
+    }
     const agent: Agent = {
       id: form === 'new' || form.harness !== harness ? memberId() : form.id,
       model,
@@ -352,6 +362,12 @@ export function Members({
               <ChevronLeft />
               返回成员列表
             </button>
+            {integrating && (
+              <>
+                <h3>方案整合 Agent</h3>
+                <p>每次新开独立 CLI 会话，仅根据讨论材料整理候选方案，不参与表态。</p>
+              </>
+            )}
             <h3>Harness</h3>
             <div className="harnesses">
               {members.map((h) => (
@@ -414,15 +430,21 @@ export function Members({
             <EffortPicker option={option} value={effort} disabled={blocked || loading} onChange={setEffort} />
           </>
         )}
-        <PermissionFields value={permissions} blocked={blocked} change={setPermissions} />
-        {harness === 'antigravity' && !permissions.web && <p>网页读取已禁用。内置搜索由成员遵守禁用指令。</p>}
-        <p>
-          {changedPermissions || initialAgent
-            ? '修改权限后，下次点名将用近期公开记录重开这位成员的会话。'
-            : form === 'new'
-              ? '新成员只在被点名时收到已确认简报和近期公开讨论。'
-              : '更换 Harness 将开启独立会话，历史发言保留原来的模型名。'}
-        </p>
+        {!integrating && (
+          <>
+            <PermissionFields value={permissions} blocked={blocked} change={setPermissions} />
+            {harness === 'antigravity' && !permissions.web && (
+              <p>网页读取已禁用。内置搜索由成员遵守禁用指令。</p>
+            )}
+            <p>
+              {changedPermissions || initialAgent
+                ? '修改权限后，下次点名将用近期公开记录重开这位成员的会话。'
+                : form === 'new'
+                  ? '新成员只在被点名时收到已确认简报和近期公开讨论。'
+                  : '更换 Harness 将开启独立会话，历史发言保留原来的模型名。'}
+            </p>
+          </>
+        )}
         {stale && (
           <p role="alert" className="failure">
             成员已变更，请关闭后重新打开。
@@ -502,6 +524,30 @@ export function Members({
         <Plus />
         {agents.length >= maxAgents ? '已达 3 位成员上限' : '添加 Agent'}
       </button>
+      <div className="agent-count">
+        <h3>方案整合 Agent</h3>
+        <span>独立会话 · 不占席位</span>
+      </div>
+      <div className="person">
+        <ModelAvatar name={agentTitle(editor, [editor], catalog)} />
+        <div>
+          <strong>{agentTitle(editor, [editor], catalog)}</strong>
+          <small>
+            {names[editor.harness]} · {status[editor.harness]}
+            {!editor.model ? ' · 跟随默认' : ''}
+            {editor.effort && ' · ' + effortLabel(editor.effort)}
+          </small>
+        </div>
+        <button
+          className="icon"
+          aria-label="编辑方案整合 Agent"
+          title="编辑方案整合 Agent"
+          disabled={blocked}
+          onClick={() => start(editor)}
+        >
+          <Pencil />
+        </button>
+      </div>
       {failure}
       <p>
         {blocked
